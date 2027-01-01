@@ -583,6 +583,9 @@ pub fn extract_page_text_spans(doc: PdfDoc, page_index: u64) -> Vec<TextSpan> fa
     let font_size: f64 = 12.0
     let tx: f64 = 0.0
     let ty: f64 = 0.0
+    let tlm_x: f64 = 0.0
+    let tlm_y: f64 = 0.0
+    let leading: f64 = 0.0
     let ctm = mat_identity()
     let ctm_stack: Vec<Mat> = []
     let oi: u64 = 0
@@ -620,14 +623,34 @@ pub fn extract_page_text_spans(doc: PdfDoc, page_index: u64) -> Vec<TextSpan> fa
             }
             font_size = obj_as_f64(args[1])
             if font_size < 0.0 { font_size = -font_size }
+        } else if nm == "BT" {
+            tx = 0.0
+            ty = 0.0
+            tlm_x = 0.0
+            tlm_y = 0.0
         } else if nm == "Tm" && args.len() >= 6 {
             tx = obj_as_f64(args[4])
             ty = obj_as_f64(args[5])
+            tlm_x = tx
+            tlm_y = ty
+        } else if nm == "TL" && args.len() >= 1 {
+            leading = obj_as_f64(args[0])
         } else if (nm == "Td" || nm == "TD") && args.len() >= 2 {
-            tx = tx + obj_as_f64(args[0])
-            ty = ty + obj_as_f64(args[1])
-        } else if nm == "Tj" && args.len() >= 1 {
-            match args[0] {
+            // Td: Tlm = [1 0 0 1 tx ty] × Tlm, then Tm = Tlm. TD also sets TL = -ty.
+            if nm == "TD" { leading = -obj_as_f64(args[1]) }
+            tlm_x = tlm_x + obj_as_f64(args[0])
+            tlm_y = tlm_y + obj_as_f64(args[1])
+            tx = tlm_x
+            ty = tlm_y
+        } else if nm == "T*" || nm == "'" || nm == "\"" {
+            tlm_y = tlm_y - leading
+            tx = tlm_x
+            ty = tlm_y
+        }
+        let show_tj = nm == "Tj" || nm == "'" || nm == "\""
+        let tj_idx: u64 = if nm == "\"" { 2 } else { 0 }
+        if show_tj && args.len() > tj_idx {
+            match args[tj_idx] {
                 PdfObj.Str(raw) => {
                     let txt = if cur_font >= 0 && cur_font.to_u64() < font_cmaps.len() {
                         match font_cmaps[cur_font.to_u64()] {
@@ -767,6 +790,8 @@ pub fn extract_page_text(doc: PdfDoc, page_index: u64) -> str fails { PdfError }
     let cur_font: i64 = -1
     let last_y: f64 = -1e9
     let cur_y: f64 = 0.0
+    let tlm_y: f64 = 0.0
+    let leading: f64 = 0.0
     let oi: u64 = 0
     while oi < ops.len() {
         let op = ops[oi]
@@ -784,23 +809,37 @@ pub fn extract_page_text(doc: PdfDoc, page_index: u64) -> str fails { PdfError }
                 },
                 _ => (),
             }
+        } else if nm == "BT" {
+            cur_y = 0.0
+            tlm_y = 0.0
         } else if nm == "Tm" && args.len() >= 6 {
             cur_y = obj_as_f64(args[5])
+            tlm_y = cur_y
             if last_y > -1e8 {
                 let dy = if cur_y > last_y { cur_y - last_y } else { last_y - cur_y }
                 if dy > 2.0 { out.push("\n") } else if out.len() > 0 { out.push(" ") }
             }
             last_y = cur_y
+        } else if nm == "TL" && args.len() >= 1 {
+            leading = obj_as_f64(args[0])
         } else if (nm == "Td" || nm == "TD") && args.len() >= 2 {
             let ty = obj_as_f64(args[1])
+            if nm == "TD" { leading = -ty }
+            tlm_y = tlm_y + ty
+            cur_y = tlm_y
             let dy = if ty >= 0.0 { ty } else { -ty }
             if dy > 2.0 && out.len() > 0 { out.push("\n") }
-            cur_y = cur_y + ty
             last_y = cur_y
-        } else if nm == "T*" {
+        } else if nm == "T*" || nm == "'" || nm == "\"" {
+            tlm_y = tlm_y - leading
+            cur_y = tlm_y
             if out.len() > 0 { out.push("\n") }
-        } else if nm == "Tj" && args.len() >= 1 {
-            match args[0] {
+            last_y = cur_y
+        }
+        let show_tj = nm == "Tj" || nm == "'" || nm == "\""
+        let tj_idx: u64 = if nm == "\"" { 2 } else { 0 }
+        if show_tj && args.len() > tj_idx {
+            match args[tj_idx] {
                 PdfObj.Str(raw) => {
                     if cur_font >= 0 && cur_font.to_u64() < font_cmaps.len() {
                         match font_cmaps[cur_font.to_u64()] {
