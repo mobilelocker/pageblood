@@ -1427,3 +1427,21 @@ test "opentype fontfile3 unwraps cff outlines" {
     // Filled CFF rectangle covers hundreds of pixels; stroke fallback is a thin outline.
     assert ink > 200
 }
+
+test "unembedded helvetica uses bundled outline fallback" {
+    let raw = std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 80]/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 36 Tf 16 24 Td (Hello) Tj ET\nendstream endobj\ntrailer<</Size 5/Root 1 0 R>>\nstartxref\n0\n%%EOF\n")
+    let doc = load_pdf(move raw)?
+    assert doc.sys_fonts.len() >= 1
+    let pm = render_page_to_pixmap(doc, 0, 72.0)?
+    let ink: u64 = 0
+    let dark: u64 = 0
+    let i: u64 = 0
+    while i + 2 < pm.rgb.len() {
+        if pm.rgb[i] < 250 { ink = ink + 1 }
+        if pm.rgb[i] < 80 { dark = dark + 1 }
+        i = i + 3
+    }
+    // Stroke fallback draws thin hairlines; Tinos outlines fill the counters and stems.
+    assert ink > 80
+    assert dark > 40
+}
