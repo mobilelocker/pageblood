@@ -4,298 +4,6 @@ pub fn greet() -> str {
     "hello from pageblood\n"
 }
 
-fn summarize_dict(entries: [DictEntry]) -> str {
-    let s = "{"
-    let i: u64 = 0
-    while i < entries.len() {
-        if i > 0 { s.push(", ") }
-        s.push(entries[i].key)
-        s.push("=")
-        match entries[i].val {
-            PdfObj.Null => s.push("null"),
-            PdfObj.Bool(b) => s.push(if b { "true" } else { "false" }),
-            PdfObj.Int(n) => { s.push("$n") },
-            PdfObj.Real(x) => { s.push("$x") },
-            PdfObj.Name(nm) => { s.push("/"); s.push(nm) },
-            PdfObj.Str(_) => s.push("<str>"),
-            PdfObj.Array(a) => { s.push("[${a.len()}]") },
-            PdfObj.Dict(d) => { s.push("dict(${d.len()})") },
-            PdfObj.Ref(r) => { s.push("${r.num} ${r.gen} R") },
-            PdfObj.Stream { dict: _, data_start: _, data_len } => { s.push("stream($data_len)") },
-        }
-        i = i + 1
-    }
-    s.push("}")
-    s
-}
-
-test "inspect tender bids" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let pages = get_page_refs(doc)?
-            std.sys.Stdio.eprintln("PDF bytes=${doc.bytes.len()} xref=${doc.xref.len()} pages=${pages.len()}")
-            std.sys.Stdio.eprintln("trailer=${summarize_dict(doc.trailer)}")
-            let pi: u64 = 0
-            while pi < pages.len() {
-                let pobj = get_object(doc, pages[pi].num)?
-                match pobj {
-                    PdfObj.Dict(pd) => {
-                        std.sys.Stdio.eprintln("--- Page ${pi + 1} (obj ${pages[pi].num}) ---")
-                        std.sys.Stdio.eprintln("dict=${summarize_dict(pd)}")
-                        match dict_get(pd, "Resources") {
-                            Option.Some(ro) => {
-                                let res = resolve(doc, ro.clone())?
-                                match res {
-                                    PdfObj.Dict(rd) => {
-                                        std.sys.Stdio.eprintln("Resources=${summarize_dict(rd)}")
-                                        match dict_get(rd, "Font") {
-                                            Option.Some(fo) => {
-                                                match resolve(doc, fo.clone())? {
-                                                    PdfObj.Dict(fd) => {
-                                                        std.sys.Stdio.eprintln("Fonts=${summarize_dict(fd)}")
-                                                        let fi: u64 = 0
-                                                        while fi < fd.len() {
-                                                            match resolve(doc, fd[fi].val.clone())? {
-                                                                PdfObj.Dict(fdef) => {
-                                                                    std.sys.Stdio.eprintln("  Font /${fd[fi].key}: ${summarize_dict(fdef)}")
-                                                                },
-                                                                _ => (),
-                                                            }
-                                                            fi = fi + 1
-                                                        }
-                                                    },
-                                                    _ => (),
-                                                }
-                                            },
-                                            Option.None => (),
-                                        }
-                                        match dict_get(rd, "ExtGState") {
-                                            Option.Some(go) => {
-                                                match resolve(doc, go.clone())? {
-                                                    PdfObj.Dict(gd) => {
-                                                        std.sys.Stdio.eprintln("ExtGState=${summarize_dict(gd)}")
-                                                        let gi: u64 = 0
-                                                        while gi < gd.len() {
-                                                            match resolve(doc, gd[gi].val.clone())? {
-                                                                PdfObj.Dict(gdef) => {
-                                                                    std.sys.Stdio.eprintln("  GS /${gd[gi].key}: ${summarize_dict(gdef)}")
-                                                                },
-                                                                _ => (),
-                                                            }
-                                                            gi = gi + 1
-                                                        }
-                                                    },
-                                                    _ => (),
-                                                }
-                                            },
-                                            Option.None => (),
-                                        }
-                                    },
-                                    _ => (),
-                                }
-                            },
-                            Option.None => (),
-                        }
-                        let content = get_page_contents(doc, pd)?
-                        let ops = parse_content_ops(content)
-                        std.sys.Stdio.eprintln("content len=${content.len()} ops=${ops.len()}")
-                        let counts: Map<str, u64> = Map.new()
-                        let oi: u64 = 0
-                        while oi < ops.len() {
-                            let nm = ops[oi].name.clone()
-                            let cur = match counts.lookup(nm) {
-                                Option.Some(c) => c,
-                                Option.None => 0,
-                            }
-                            counts.insert(move nm, cur + 1)
-                            oi = oi + 1
-                        }
-                        let op_list = ""
-                        counts.for_each({ k, v => op_list.push(" $k:$v") })
-                        std.sys.Stdio.eprintln("op counts:$op_list")
-                        match dict_get(pd, "MediaBox") {
-                            Option.Some(PdfObj.Array(mb)) => {
-                                let ms = ""
-                                let mi: u64 = 0
-                                while mi < mb.len() {
-                                    ms.push(" ${obj_as_f64(mb[mi])}")
-                                    mi = mi + 1
-                                }
-                                std.sys.Stdio.eprintln("MediaBox:$ms")
-                            },
-                            _ => (),
-                        }
-                        if pi == 0 {
-                            match dict_get(pd, "Resources") {
-                                Option.Some(ro) => {
-                                    match resolve(doc, ro.clone())? {
-                                        PdfObj.Dict(rd) => {
-                                            match dict_get(rd, "Font") {
-                                                Option.Some(fo) => {
-                                                    match resolve(doc, fo.clone())? {
-                                                        PdfObj.Dict(fd) => {
-                                                            let fi: u64 = 0
-                                                            while fi < fd.len() {
-                                                                match resolve(doc, fd[fi].val.clone())? {
-                                                                    PdfObj.Dict(fdef) => {
-                                                                        match dict_get(fdef, "DescendantFonts") {
-                                                                            Option.Some(PdfObj.Array(df)) => {
-                                                                                if df.len() > 0 {
-                                                                                    match resolve(doc, df[0].clone())? {
-                                                                                        PdfObj.Dict(cfd) => {
-                                                                                            std.sys.Stdio.eprintln("  CID /${fd[fi].key}: ${summarize_dict(cfd)}")
-                                                                                            match dict_get(cfd, "FontDescriptor") {
-                                                                                                Option.Some(fdo) => {
-                                                                                                    match resolve(doc, fdo.clone())? {
-                                                                                                        PdfObj.Dict(fdd) => {
-                                                                                                            std.sys.Stdio.eprintln("  FD /${fd[fi].key}: ${summarize_dict(fdd)}")
-                                                                                                            match dict_get(fdd, "FontFile2") {
-                                                                                                                Option.Some(ff) => {
-                                                                                                                    let fbytes = get_stream_bytes(doc, ff.clone())?
-                                                                                                                    std.sys.Stdio.eprintln("  FontFile2 len=${fbytes.len()} head=${fbytes[0]} ${fbytes[1]} ${fbytes[2]} ${fbytes[3]}")
-                                                                                                                },
-                                                                                                                Option.None => (),
-                                                                                                            }
-                                                                                                        },
-                                                                                                        _ => (),
-                                                                                                    }
-                                                                                                },
-                                                                                                Option.None => (),
-                                                                                            }
-                                                                                        },
-                                                                                        _ => (),
-                                                                                    }
-                                                                                }
-                                                                            },
-                                                                            _ => (),
-                                                                        }
-                                                                    },
-                                                                    _ => (),
-                                                                }
-                                                                fi = fi + 1
-                                                            }
-                                                        },
-                                                        _ => (),
-                                                    }
-                                                },
-                                                Option.None => (),
-                                            }
-                                        },
-                                        _ => (),
-                                    }
-                                },
-                                Option.None => (),
-                            }
-                            let in_bt = false
-                            let shown: u64 = 0
-                            let ti: u64 = 0
-                            while ti < ops.len() && shown < 20 {
-                                if ops[ti].name == "BT" { in_bt = true }
-                                if in_bt {
-                                    std.sys.Stdio.eprintln("  op[$ti]: ${ops[ti].name} (args=${ops[ti].args.len()})")
-                                    shown = shown + 1
-                                }
-                                if ops[ti].name == "ET" { in_bt = false }
-                                ti = ti + 1
-                            }
-                        }
-                    },
-                    _ => (),
-                }
-                pi = pi + 1
-            }
-            assert pages.len() >= 1
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("PDF ERROR at $at: $msg")
-                assert false
-            },
-        }
-    }
-}
-
-test "render tender bids" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let p1 = render_page_to_pixmap(doc, 0, 144.0)?
-            let png1 = encode_png_rgb(p1.width, p1.height, p1.rgb)
-            std.sys.Fs.write("E:\\PageBlood\\pageblood\\out_page1.png", png1)?
-            std.sys.Stdio.eprintln("Wrote out_page1.png ${p1.width}x${p1.height} bytes=${png1.len()}")
-
-            let p2 = render_page_to_pixmap(doc, 1, 144.0)?
-            let png2 = encode_png_rgb(p2.width, p2.height, p2.rgb)
-            std.sys.Fs.write("E:\\PageBlood\\pageblood\\out_page2.png", png2)?
-            std.sys.Stdio.eprintln("Wrote out_page2.png ${p2.width}x${p2.height} bytes=${png2.len()}")
-            assert png1.len() > 1000
-            assert png2.len() > 1000
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("RENDER ERROR at $at: $msg")
-                assert false
-            },
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("IO ERROR writing PNG")
-                assert false
-            },
-        }
-    }
-}
-
-test "render pdfjs" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("E:\\PageBlood\\pageblood\\test_pdfjs.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let pages = get_page_refs(doc)?
-            std.sys.Stdio.eprintln("pdf.js test PDF pages=${pages.len()}")
-            let p1 = render_page_to_pixmap(doc, 0, 144.0)?
-            let png1 = encode_png_rgb(p1.width, p1.height, p1.rgb)
-            std.sys.Fs.write("E:\\PageBlood\\pageblood\\out_pdfjs_page1.png", png1)?
-            std.sys.Stdio.eprintln("Wrote out_pdfjs_page1.png ${p1.width}x${p1.height} bytes=${png1.len()}")
-            assert png1.len() > 100
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("PDFJS RENDER ERROR at $at: $msg")
-                assert false
-            },
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("IO ERROR writing pdfjs PNG")
-                assert false
-            },
-        }
-    }
-}
-
-test "tile render tender bids" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let tile = render_page_tile_to_pixmap(doc, 0, 144.0, 200, 350, 512, 512)?
-            assert tile.width == 512
-            assert tile.height == 512
-            assert tile.rgb.len() == 512 * 512 * 3
-            let png = encode_png_rgb(tile.width, tile.height, tile.rgb)
-            std.sys.Fs.write("E:\\PageBlood\\pageblood\\out_tile_p1.png", png)?
-            std.sys.Stdio.eprintln("Wrote out_tile_p1.png ${tile.width}x${tile.height} bytes=${png.len()}")
-            assert png.len() > 1000
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("TILE ERROR at $at: $msg")
-                assert false
-            },
-            std.sys.IoError { .. } => {
-                std.sys.Stdio.eprintln("IO ERROR writing tile PNG")
-                assert false
-            },
-        }
-    }
-}
-
 test "ccitt g4 1bit fast path" {
     // 16x1 row using T.6 Horizontal mode:
     // 001 (H mode) + 0111 (white 2) + 11 (black 2) + 00110101 (white 0)
@@ -350,36 +58,6 @@ test "ascii85 and runlength filters" {
     let rdec = decode_run_length(rl, 1024)?
     assert rdec.len() == 6
     assert rdec[0] == 65 && rdec[3] == 88 && rdec[5] == 88
-}
-
-test "extract text tender bids via tounicode" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let sess = open_session(move raw, 4 * 1024 * 1024)?
-            assert session_page_count(sess) >= 1
-            let (w_pt, h_pt) = session_page_size(sess, 0)?
-            assert w_pt > 500.0 && h_pt > 700.0
-            let txt = session_extract_text(sess, 0)?
-            std.sys.Stdio.eprintln("Extracted text len=${txt.len()}")
-            let preview_len: u64 = if txt.len() > 260 { 260 } else { txt.len() }
-            std.sys.Stdio.eprintln("text head:\n${txt[0..preview_len]}")
-            assert txt.len() > 100
-
-            // Bounded tile cache test: render same tile twice and verify cache stays within budget
-            let t1 = session_render_tile(mut sess, 0, 144.0, 200, 350, 256, 256)?
-            let used1 = sess.used_cache_bytes
-            let t2 = session_render_tile(mut sess, 0, 144.0, 200, 350, 256, 256)?
-            assert t1.rgb.len() == t2.rgb.len()
-            assert sess.used_cache_bytes == used1
-            assert sess.used_cache_bytes <= sess.max_cache_bytes
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("SESSION ERROR at $at: $msg")
-                assert false
-            },
-        }
-    }
 }
 
 test "colorspace indexed expands palette" {
@@ -446,53 +124,6 @@ test "jpx header parser" {
     }
 }
 
-test "text spans tender bids" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let spans = extract_page_text_spans(doc, 0)?
-            assert spans.len() > 20
-            assert spans[0].font_size > 0.0
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("SPANS ERROR at $at: $msg")
-                assert false
-            },
-        }
-    }
-}
-
-test "random pdfjs corpus" {
-    provide { std.sys.Host } {
-        let names: Vec<str> = [
-            "annotation-tx2.pdf",
-            "issue2074.pdf",
-            "issue22713.pdf",
-        ]
-        let i: u64 = 0
-        while i < names.len() {
-            let nm = names[i]
-            let path = "E:\\PageBlood\\pageblood\\corpus_tmp\\$nm"
-            let raw = std.sys.Fs.read(path)?
-            try {
-                let doc = load_pdf(move raw)?
-                let pages = get_page_refs(doc)?
-                let pm = render_page_to_pixmap(doc, 0, 144.0)?
-                let png = encode_png_rgb(pm.width, pm.height, pm.rgb)
-                let txt = extract_page_text(doc, 0)?
-                let spans = extract_page_text_spans(doc, 0)?
-                std.sys.Stdio.eprintln("PASS $nm pages=${pages.len()} ${pm.width}x${pm.height} png=${png.len()}B text=${txt.len()}c spans=${spans.len()}")
-            } catch {
-                PdfError { msg, at } => {
-                    std.sys.Stdio.eprintln("FAIL $nm PdfError at $at: $msg")
-                },
-            }
-            i = i + 1
-        }
-    }
-}
-
 test "stroke font readable ascii" {
     let (a_segs, a_adv) = stroke_font_glyph(65) // 'A'
     let (lower_segs, _) = stroke_font_glyph(97) // 'a' folds to 'A'
@@ -519,40 +150,6 @@ test "rtl and indic script detection" {
     assert !is_rtl_codepoint(65)    // 'A'
     assert is_indic_codepoint(0x0915) // Devanagari Ka
     assert !is_indic_codepoint(65)
-}
-
-test "scanned pdfs in downloads" {
-    provide { std.sys.Host } {
-        let names: Vec<str> = [
-            "TENDERDOC01102026.pdf",
-            "ugc rules.pdf",
-        ]
-        let i: u64 = 0
-        while i < names.len() {
-            let nm = names[i]
-            let path = "D:\\Downloads\\$nm"
-            let raw = std.sys.Fs.read(path)?
-            try {
-                let doc = load_pdf(move raw)?
-                let pages = get_page_refs(doc)?
-                let pm = render_page_to_pixmap(doc, 0, 100.0)?
-                let png = encode_png_rgb(pm.width, pm.height, pm.rgb)
-                let out_path = "E:\\PageBlood\\pageblood\\out_scan_$i.png"
-                std.sys.Fs.write(out_path, png)?
-                std.sys.Stdio.eprintln("PASS $nm pages=${pages.len()} ${pm.width}x${pm.height} png=${png.len()}B -> out_scan_$i.png")
-            } catch {
-                PdfError { msg, at } => {
-                    std.sys.Stdio.eprintln("FAIL $nm PdfError at $at: $msg")
-                    assert false
-                },
-                std.sys.IoError { .. } => {
-                    std.sys.Stdio.eprintln("IO ERROR $nm")
-                    assert false
-                },
-            }
-            i = i + 1
-        }
-    }
 }
 
 test "cff type2 charstring decode" {
@@ -598,26 +195,6 @@ test "text search and hit test" {
     assert hit_test_text_spans(spans, 200.0, 200.0) == Option.None
 }
 
-test "text chars and spans json" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("D:\\Downloads\\TENDER-BIDS INVITING NOTICE FOR OUTSOURCING OF NON-CORE SERVICES.pdf")?
-        try {
-            let doc = load_pdf(move raw)?
-            let chars = extract_page_text_chars(doc, 0)?
-            assert chars.len() > 100
-            let json = extract_page_text_spans_json(doc, 0)?
-            assert json.starts_with("[")
-            assert json.ends_with("]")
-            assert json.contains("\"t\":")
-        } catch {
-            PdfError { msg, at } => {
-                std.sys.Stdio.eprintln("JSON SPANS ERROR at $at: $msg")
-                assert false
-            },
-        }
-    }
-}
-
 test "display list replay and cull" {
     let dl = dl_new(100.0, 100.0)
     let c = ClipRect { x0: 0.0, y0: 0.0, x1: 100.0, y1: 100.0 }
@@ -652,19 +229,17 @@ test "even odd analytic aa donut hole" {
     assert pm.rgb[(20 * 40 + 20) * 3] == 255 // center hole is white
 }
 
+
 test "incremental pdf writer roundtrip" {
-    provide { std.sys.Host } {
-        let raw = std.sys.Fs.read("E:\\PageBlood\\pageblood\\test_pdfjs.pdf")?
-        let doc = load_pdf(move raw)?
-        let w = writer_new(doc)
-        let new_num = w.orig_size
-        writer_put_obj(mut w, new_num, 0, "<< /Type /Catalog /Note (updated) >>")
-        let updated = writer_finish(w, doc.bytes)
-        assert updated.len() > doc.bytes.len()
-        // Updated PDF must still end with %%EOF and parse cleanly
-        let doc2 = load_pdf(move updated)?
-        assert get_page_refs(doc2)?.len() == 1
-    }
+    let raw = std.bytes.of_str("%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Contents 4 0 R>>endobj\n4 0 obj<</Length 22>>stream\nq 1 0 0 rg 0 0 50 50 re f Q\nendstream endobj\ntrailer<</Size 5/Root 1 0 R>>\nstartxref\n0\n%%EOF\n")
+    let doc = load_pdf(move raw)?
+    let w = writer_new(doc)
+    let new_num = w.orig_size
+    writer_put_obj(mut w, new_num, 0, "<< /Type /Catalog /Note (updated) >>")
+    let updated = writer_finish(w, doc.bytes)
+    assert updated.len() > doc.bytes.len()
+    let doc2 = load_pdf(move updated)?
+    assert get_page_refs(doc2)?.len() == 1
 }
 
 test "gouraud triangle shading" {

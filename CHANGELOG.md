@@ -4,6 +4,9 @@ All notable changes to `pageblood` are documented in this file.
 
 ## [Unreleased]
 
+### Changed
+- **Library package is consumer-safe with `caps: []` (`package.blood`, `cli/`, `lib.blood`):** Moved the Host CLI out of the root package into the `pageblood_cli` workspace member, removed Host-based local-path tests from `lib.blood`, and declared `caps: []` on the library so a fetched consumer can `blood check` without granting filesystem or stdio.
+
 ## [0.23.0] - 2027-01-01
 
 ### Added

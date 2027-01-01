@@ -1,17 +1,17 @@
-namespace pageblood
+namespace pageblood_cli
 
-fn try_load_sys_font(mut doc: PdfDoc, key: str, path: str) needs { std.sys.Host } {
+fn try_load_sys_font(mut doc: pageblood.PdfDoc, key: str, path: str) needs { std.sys.Host } {
     try {
         let fb = std.sys.Fs.read(path)?
         if fb.len() > 0 {
-            doc_add_system_font(mut doc, key, move fb)
+            pageblood.doc_add_system_font(mut doc, key, move fb)
         }
     } catch {
         std.sys.IoError { .. } => (),
     }
 }
 
-fn load_os_fallback_fonts(mut doc: PdfDoc) needs { std.sys.Host } {
+fn load_os_fallback_fonts(mut doc: pageblood.PdfDoc) needs { std.sys.Host } {
     // Bundled Apache 2.0 metric-compatible Times serif fallback (15.6 KB WinAnsi subset)
     try_load_sys_font(mut doc, "times", "assets/fonts/Tinos-Regular-WinAnsi.ttf")
     // Windows standard fonts (override/augment when available)
@@ -30,26 +30,26 @@ fn load_os_fallback_fonts(mut doc: PdfDoc) needs { std.sys.Host } {
     }
 }
 
-fn print_pdf_info(doc: PdfDoc) needs { std.sys.Stdio } fails { PdfError, std.sys.IoError } {
-    let pages = get_page_refs(doc)?
-    let enc = if dict_get(doc.trailer, "Encrypt").is_some() { "yes" } else { "no" }
+fn print_pdf_info(doc: pageblood.PdfDoc) needs { std.sys.Stdio } fails { pageblood.PdfError, std.sys.IoError } {
+    let pages = pageblood.get_page_refs(doc)?
+    let enc = if pageblood.dict_get(doc.trailer, "Encrypt").is_some() { "yes" } else { "no" }
     std.sys.Stdio.write_out("Pages: ${pages.len()}\n")?
     std.sys.Stdio.write_out("Encrypted: $enc\n")?
     if pages.len() > 0 {
-        let (w, h) = page_size_pt(doc, 0)?
+        let (w, h) = pageblood.page_size_pt(doc, 0)?
         std.sys.Stdio.write_out("Page 1: ${w}x${h} pt\n")?
     }
-    match dict_get(doc.trailer, "Info") {
+    match pageblood.dict_get(doc.trailer, "Info") {
         Option.Some(info_obj) => {
-            let info_res = try { resolve(doc, info_obj.clone())? } catch { PdfError { .. } => PdfObj.Null }
+            let info_res = try { pageblood.resolve(doc, info_obj.clone())? } catch { pageblood.PdfError { .. } => pageblood.PdfObj.Null }
             match info_res {
-                PdfObj.Dict(idict) => {
+                pageblood.PdfObj.Dict(idict) => {
                     let keys: [str; 4] = ["Title", "Author", "Creator", "Producer"]
                     let ki: u64 = 0
                     while ki < 4 {
-                        match dict_get(idict, keys[ki]) {
-                            Option.Some(PdfObj.Str(bs)) => {
-                                let v = bytes_to_ascii(bs)
+                        match pageblood.dict_get(idict, keys[ki]) {
+                            Option.Some(pageblood.PdfObj.Str(bs)) => {
+                                let v = pageblood.bytes_to_ascii(bs)
                                 std.sys.Stdio.write_out("${keys[ki]}: $v\n")?
                             },
                             _ => (),
@@ -64,26 +64,26 @@ fn print_pdf_info(doc: PdfDoc) needs { std.sys.Stdio } fails { PdfError, std.sys
     }
 }
 
-fn print_pdf_text(doc: PdfDoc, page_idx: u64, all_pages: bool) needs { std.sys.Stdio } fails { PdfError, std.sys.IoError } {
+fn print_pdf_text(doc: pageblood.PdfDoc, page_idx: u64, all_pages: bool) needs { std.sys.Stdio } fails { pageblood.PdfError, std.sys.IoError } {
     if all_pages {
-        let pages = get_page_refs(doc)?
+        let pages = pageblood.get_page_refs(doc)?
         let pi: u64 = 0
         while pi < pages.len() {
             if pi > 0 { std.sys.Stdio.write_out("\n--- page ${pi + 1} ---\n")? }
-            let txt = extract_page_text_clean(doc, pi)?
+            let txt = pageblood.extract_page_text_clean(doc, pi)?
             std.sys.Stdio.write_out(txt)?
             std.sys.Stdio.write_out("\n")?
             pi = pi + 1
         }
     } else {
-        let txt = extract_page_text_clean(doc, page_idx)?
+        let txt = pageblood.extract_page_text_clean(doc, page_idx)?
         std.sys.Stdio.write_out(txt)?
         std.sys.Stdio.write_out("\n")?
     }
 }
 
-fn print_pdf_outlines(doc: PdfDoc) needs { std.sys.Stdio } fails { PdfError, std.sys.IoError } {
-    let items = get_outlines(doc)?
+fn print_pdf_outlines(doc: pageblood.PdfDoc) needs { std.sys.Stdio } fails { pageblood.PdfError, std.sys.IoError } {
+    let items = pageblood.get_outlines(doc)?
     if items.len() == 0 {
         std.sys.Stdio.write_out("(no outlines)\n")?
         return ()
@@ -101,17 +101,17 @@ fn print_pdf_outlines(doc: PdfDoc) needs { std.sys.Stdio } fails { PdfError, std
     }
 }
 
-fn print_pdf_extract_summary(doc: PdfDoc) needs { std.sys.Stdio } fails { PdfError, std.sys.IoError } {
-    let pages = get_page_refs(doc)?
-    let sigs = inspect_signatures(doc)
-    let st = extract_structure_tree(doc)
+fn print_pdf_extract_summary(doc: pageblood.PdfDoc) needs { std.sys.Stdio } fails { pageblood.PdfError, std.sys.IoError } {
+    let pages = pageblood.get_page_refs(doc)?
+    let sigs = pageblood.inspect_signatures(doc)
+    let st = pageblood.extract_structure_tree(doc)
     std.sys.Stdio.write_out("Pages: ${pages.len()}\n")?
     std.sys.Stdio.write_out("Signatures: ${sigs.len()}\n")?
     std.sys.Stdio.write_out("StructTree nodes: ${st.len()}\n")?
     let pi: u64 = 0
     while pi < pages.len() {
-        let txt = try { extract_page_text_clean(doc, pi)? } catch { PdfError { .. } => "" }
-        let links = try { get_page_links(doc, pi)? } catch { PdfError { .. } => [] }
+        let txt = try { pageblood.extract_page_text_clean(doc, pi)? } catch { pageblood.PdfError { .. } => "" }
+        let links = try { pageblood.get_page_links(doc, pi)? } catch { pageblood.PdfError { .. } => [] }
         std.sys.Stdio.write_out("  page ${pi + 1}: text_bytes=${txt.len()} links=${links.len()}\n")?
         pi = pi + 1
     }
@@ -176,15 +176,15 @@ pub fn main() needs { std.sys.Host } {
     }
     try {
         let raw = std.sys.Fs.read(pdf_path)?
-        let doc = load_pdf(move raw)?
+        let doc = pageblood.load_pdf(move raw)?
         if mode == "merge" {
             if pdf_path_b == "" {
                 std.sys.Stdio.eprintln("usage: pageblood merge -o <out.pdf> <a.pdf> <b.pdf>")
                 return ()
             }
             let raw_b = std.sys.Fs.read(pdf_path_b)?
-            let doc_b = load_pdf(move raw_b)?
-            let merged = merge_two_pdfs(doc, doc_b)?
+            let doc_b = pageblood.load_pdf(move raw_b)?
+            let merged = pageblood.merge_two_pdfs(doc, doc_b)?
             std.sys.Fs.write(out_path, merged)?
             std.sys.Stdio.eprintln("merged bytes=${merged.len()} -> $out_path")
             return ()
@@ -206,14 +206,14 @@ pub fn main() needs { std.sys.Host } {
             return ()
         }
         if mode == "clean" {
-            let w = writer_new(doc)
-            let cleaned = writer_finish(w, doc.bytes)
+            let w = pageblood.writer_new(doc)
+            let cleaned = pageblood.writer_finish(w, doc.bytes)
             std.sys.Fs.write(out_path, cleaned)?
             std.sys.Stdio.eprintln("cleaned bytes=${cleaned.len()} -> $out_path")
             return ()
         }
         if mode == "md" {
-            let s = if all_pages || page_idx == 0 { extract_doc_markdown(doc)? } else { extract_page_markdown(doc, page_idx)? }
+            let s = if all_pages || page_idx == 0 { pageblood.extract_doc_markdown(doc)? } else { pageblood.extract_page_markdown(doc, page_idx)? }
             if has_out {
                 std.sys.Fs.write(out_path, std.bytes.of_str(s))?
                 std.sys.Stdio.eprintln("wrote markdown bytes=${s.len()} -> $out_path")
@@ -224,7 +224,7 @@ pub fn main() needs { std.sys.Host } {
             return ()
         }
         if mode == "json" {
-            let s = if all_pages || page_idx == 0 { extract_doc_json(doc)? } else { extract_page_json(doc, page_idx)? }
+            let s = if all_pages || page_idx == 0 { pageblood.extract_doc_json(doc)? } else { pageblood.extract_page_json(doc, page_idx)? }
             if has_out {
                 std.sys.Fs.write(out_path, std.bytes.of_str(s))?
                 std.sys.Stdio.eprintln("wrote json bytes=${s.len()} -> $out_path")
@@ -235,7 +235,7 @@ pub fn main() needs { std.sys.Host } {
             return ()
         }
         if mode == "html" {
-            let s = if all_pages || page_idx == 0 { extract_doc_html(doc)? } else { extract_page_html(doc, page_idx)? }
+            let s = if all_pages || page_idx == 0 { pageblood.extract_doc_html(doc)? } else { pageblood.extract_page_html(doc, page_idx)? }
             if has_out {
                 std.sys.Fs.write(out_path, std.bytes.of_str(s))?
                 std.sys.Stdio.eprintln("wrote html bytes=${s.len()} -> $out_path")
@@ -246,12 +246,12 @@ pub fn main() needs { std.sys.Host } {
             return ()
         }
         load_os_fallback_fonts(mut doc)
-        let pm = render_page_to_pixmap(doc, page_idx, dpi)?
-        let png = encode_png_rgb(pm.width, pm.height, pm.rgb)
+        let pm = pageblood.render_page_to_pixmap(doc, page_idx, dpi)?
+        let png = pageblood.encode_png_rgb(pm.width, pm.height, pm.rgb)
         std.sys.Fs.write(out_path, png)?
         std.sys.Stdio.eprintln("rendered ${pm.width}x${pm.height} bytes=${png.len()}")
     } catch {
-        PdfError { msg, at } => std.sys.Stdio.eprintln("PdfError at $at: $msg"),
+        pageblood.PdfError { msg, at } => std.sys.Stdio.eprintln("PdfError at $at: $msg"),
         std.sys.IoError { .. } => std.sys.Stdio.eprintln("IoError"),
     }
 }

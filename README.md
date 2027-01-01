@@ -299,7 +299,7 @@ The test suite (**`93` tests**, on Blood `0.0.28`) covers stream filters (incl. 
 
 ### 4. Ecosystem & Drop-In Adoption
 - [x] **Thin C ABI wrapper (`capi/`):** `capi/package.blood`, `capi/capi.blood`, and `capi/pageblood.h` (keeping core `pageblood` 100% pure Blood and zero-FFI).
-- [x] **CLI parity (`bench_cli.blood`):** `draw`, `info`, `text` (`-p 0` all pages), `outline`, `extract`, `clean`, and `merge`.
+- [x] **CLI parity (`cli/main.blood`):** `draw`, `info`, `text` (`-p 0` all pages), `outline`, `extract`, `clean`, and `merge`.
 - [ ] **Remaining packaging:** Prebuilt `pageblood-c` shared-library releases.
 
 ### 5. Hardening at Scale
@@ -325,7 +325,7 @@ Contributions are welcome! To keep the library small, fast, and safe:
 
 1. **Pure Blood, zero FFI:** Keep core `pageblood` free of C/FFI bindings and external runtime dependencies. WebAssembly `@export` shims belong only in `web/`.
 2. **Verify before opening a PR:** Run `blood check` and `blood test`, and if your change touches parsing or rendering, avoid regressions on the PDF test corpora (`scripts/run_corpus.py`).
-3. **Include focused tests:** Add unit tests in `lib.blood` for bug fixes or new PDF features.
+3. **Include focused tests:** Add unit tests in `lib.blood` for bug fixes or new PDF features. Keep Host-based fixture tests out of the library package so a fetched consumer can depend on `pageblood` with `caps: []`.
 4. **Keep commits focused:** One logical change per PR, and update `CHANGELOG.md` for user-visible changes.
 
 By submitting a pull request, you agree that your contribution will be licensed under the same [MIT License](LICENSE) that covers this project.
