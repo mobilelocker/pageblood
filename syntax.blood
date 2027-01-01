@@ -942,6 +942,17 @@ pub fn doc_add_system_font(mut doc: PdfDoc, key: str, move font_bytes: Vec<u8>) 
 fn attach_bundled_fallback(move doc: PdfDoc) -> PdfDoc {
     if doc.sys_fonts.len() == 0 {
         doc_add_system_font(mut doc, "times", bundled_tinos_bytes())
+        doc_add_system_font(mut doc, "times-bold", bundled_tinos_bold_bytes())
+        doc_add_system_font(mut doc, "times-italic", bundled_tinos_italic_bytes())
+        doc_add_system_font(mut doc, "times-bolditalic", bundled_tinos_bolditalic_bytes())
+        doc_add_system_font(mut doc, "arimo", bundled_arimo_bytes())
+        doc_add_system_font(mut doc, "arimo-bold", bundled_arimo_bold_bytes())
+        doc_add_system_font(mut doc, "arimo-italic", bundled_arimo_italic_bytes())
+        doc_add_system_font(mut doc, "arimo-bolditalic", bundled_arimo_bolditalic_bytes())
+        doc_add_system_font(mut doc, "cousine", bundled_cousine_bytes())
+        doc_add_system_font(mut doc, "cousine-bold", bundled_cousine_bold_bytes())
+        doc_add_system_font(mut doc, "cousine-italic", bundled_cousine_italic_bytes())
+        doc_add_system_font(mut doc, "cousine-bolditalic", bundled_cousine_bolditalic_bytes())
     }
     doc
 }
@@ -988,6 +999,24 @@ fn sys_font_find_key(fonts: [SysFont], key: str) -> Option<Vec<u8>> {
     Option.None
 }
 
+fn sys_font_styled_key(family: str, norm: str) -> str {
+    let bold = str_contains(norm, "bold")
+    let italic = str_contains(norm, "italic") || str_contains(norm, "oblique")
+    if bold && italic { return "${family}-bolditalic" }
+    if bold { return "${family}-bold" }
+    if italic { return "${family}-italic" }
+    family.clone()
+}
+
+fn sys_font_find_styled(fonts: [SysFont], family: str, norm: str) -> Option<Vec<u8>> {
+    let key = sys_font_styled_key(family, norm)
+    match sys_font_find_key(fonts, key) {
+        Option.Some(fb) => return Option.Some(fb),
+        Option.None => (),
+    }
+    sys_font_find_key(fonts, family)
+}
+
 // Match an unembedded PDF /BaseFont name against registered OS/host fallback TTFs.
 pub fn match_system_font(fonts: [SysFont], base_font: str) -> Option<Vec<u8>> {
     if fonts.len() == 0 { return Option.None }
@@ -1008,6 +1037,9 @@ pub fn match_system_font(fonts: [SysFont], base_font: str) -> Option<Vec<u8>> {
         Option.Some(fb) => return Option.Some(fb),
         Option.None => (),
     }
+    if str_contains(norm, "symbol") || str_contains(norm, "zapf") || str_contains(norm, "dingbat") {
+        return Option.None
+    }
     if str_contains(norm, "narrow") || str_contains(norm, "condensed") {
         match sys_font_find_key(fonts, "arialnarrow") {
             Option.Some(fb) => return Option.Some(fb),
@@ -1015,13 +1047,23 @@ pub fn match_system_font(fonts: [SysFont], base_font: str) -> Option<Vec<u8>> {
         }
     }
     if str_contains(norm, "times") || str_contains(norm, "serif") || str_contains(norm, "georgia") || str_contains(norm, "garamond") || str_contains(norm, "palatino") || str_contains(norm, "cambria") {
-        match sys_font_find_key(fonts, "times") {
+        match sys_font_find_styled(fonts, "times", norm) {
             Option.Some(fb) => return Option.Some(fb),
             Option.None => (),
         }
     }
     if str_contains(norm, "courier") || str_contains(norm, "mono") || str_contains(norm, "consolas") {
+        match sys_font_find_styled(fonts, "cousine", norm) {
+            Option.Some(fb) => return Option.Some(fb),
+            Option.None => (),
+        }
         match sys_font_find_key(fonts, "courier") {
+            Option.Some(fb) => return Option.Some(fb),
+            Option.None => (),
+        }
+    }
+    if str_contains(norm, "helvetica") || str_contains(norm, "arial") || str_contains(norm, "sans") {
+        match sys_font_find_styled(fonts, "arimo", norm) {
             Option.Some(fb) => return Option.Some(fb),
             Option.None => (),
         }
@@ -1031,8 +1073,16 @@ pub fn match_system_font(fonts: [SysFont], base_font: str) -> Option<Vec<u8>> {
             Option.Some(fb) => return Option.Some(fb),
             Option.None => (),
         }
+        match sys_font_find_key(fonts, "arimo-bold") {
+            Option.Some(fb) => return Option.Some(fb),
+            Option.None => (),
+        }
     }
     match sys_font_find_key(fonts, "arial") {
+        Option.Some(fb) => return Option.Some(fb),
+        Option.None => (),
+    }
+    match sys_font_find_key(fonts, "arimo") {
         Option.Some(fb) => return Option.Some(fb),
         Option.None => (),
     }
