@@ -319,6 +319,59 @@ pub fn cff_find_charstrings_offset(d: [u8]) -> Option<u64> {
     cff_find_topdict_op(d, 17)
 }
 
+fn cff_u16_be(d: [u8], o: u64) -> u64 {
+    if o + 2 > d.len() { return 0 }
+    (d[o].to_u64() << 8) | d[o + 1].to_u64()
+}
+
+fn cff_u32_be(d: [u8], o: u64) -> u64 {
+    if o + 4 > d.len() { return 0 }
+    (d[o].to_u64() << 24) | (d[o + 1].to_u64() << 16) | (d[o + 2].to_u64() << 8) | d[o + 3].to_u64()
+}
+
+fn cff_tag_eq(d: [u8], o: u64, a: u8, b: u8, c: u8, e: u8) -> bool {
+    if o + 4 > d.len() { return false }
+    d[o] == a && d[o + 1] == b && d[o + 2] == c && d[o + 3] == e
+}
+
+// FontFile3 `/Subtype /OpenType` streams are SFNT (`OTTO`) wrappers around a `CFF ` table.
+// Raw Type1C/CIDFontType0C streams already start with a CFF header and are returned unchanged.
+pub fn cff_unwrap_font_bytes(data: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    let is_sfnt = data.len() >= 12 && (
+        (data[0] == 0x4F && data[1] == 0x54 && data[2] == 0x54 && data[3] == 0x4F) ||
+        (data[0] == 0x00 && data[1] == 0x01 && data[2] == 0x00 && data[3] == 0x00) ||
+        (data[0] == 0x74 && data[1] == 0x72 && data[2] == 0x75 && data[3] == 0x65)
+    )
+    if is_sfnt {
+        let num_tables = cff_u16_be(data, 4)
+        let i: u64 = 0
+        while i < num_tables {
+            let rec = 12 + i * 16
+            if rec + 16 > data.len() { break }
+            if cff_tag_eq(data, rec, 0x43, 0x46, 0x46, 0x20) {
+                let off = cff_u32_be(data, rec + 8)
+                let len = cff_u32_be(data, rec + 12)
+                if off + len <= data.len() && len > 0 {
+                    let k: u64 = 0
+                    while k < len {
+                        out.push(data[off + k])
+                        k = k + 1
+                    }
+                    return out
+                }
+            }
+            i = i + 1
+        }
+    }
+    let i: u64 = 0
+    while i < data.len() {
+        out.push(data[i])
+        i = i + 1
+    }
+    out
+}
+
 pub fn cff_find_charset_offset(d: [u8]) -> Option<u64> {
     cff_find_topdict_op(d, 15)
 }

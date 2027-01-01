@@ -1553,7 +1553,7 @@ fn load_resources_from_dict(doc: PdfDoc, dict: [DictEntry], mut cache: GlyphCach
                                                                                                     match dict_get(fdd, "FontFile3") {
                                                                                                         Option.Some(ff3) => {
                                                                                                             try {
-                                                                                                                let fb3 = get_stream_bytes(doc, ff3.clone())?
+                                                                                                                let fb3 = cff_unwrap_font_bytes(get_stream_bytes(doc, ff3.clone())?)
                                                                                                                 match cff_find_charstrings_offset(fb3) {
                                                                                                                     Option.Some(off) => {
                                                                                                                         cff_off = off
@@ -1635,7 +1635,7 @@ fn load_resources_from_dict(doc: PdfDoc, dict: [DictEntry], mut cache: GlyphCach
                                                                     match dict_get(fdd, "FontFile3") {
                                                                         Option.Some(ff3) => {
                                                                             try {
-                                                                                let fb3 = get_stream_bytes(doc, ff3.clone())?
+                                                                                let fb3 = cff_unwrap_font_bytes(get_stream_bytes(doc, ff3.clone())?)
                                                                                 match cff_find_charstrings_offset(fb3) {
                                                                                     Option.Some(off) => {
                                                                                         cff_off = off
