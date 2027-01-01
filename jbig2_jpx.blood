@@ -1593,21 +1593,32 @@ fn jb_decode_symbol_dict_arith(
         if hcheight <= 0 || hcheight > 10000 { break }
         let symwidth: i64 = 0
         let hc_guard: u64 = 0
-        while news.len() < num_new && hc_guard < 100000 {
+        let hc_done = false
+        // Height classes end with an IADW OOB, including the last class.
+        // Stopping as soon as SDNUMNEWSYMS symbols are decoded leaves that
+        // OOB in the MQ stream and desynchronizes the export-flag runs.
+        while !hc_done && hc_guard < 100000 {
             hc_guard = hc_guard + 1
             let dw = jb_int_decode(mut mq, mut iadw)
-            if dw.oob { break }
-            symwidth = symwidth + dw.v
-            if symwidth <= 0 || symwidth > 10000 { break }
-            if sdrefagg {
-                // Refinement/aggregate dictionaries are not required for the symbol-mode fixture.
-                break
+            if dw.oob {
+                hc_done = true
+            } else if news.len() >= num_new {
+                hc_done = true
+            } else {
+                symwidth = symwidth + dw.v
+                if symwidth <= 0 || symwidth > 10000 {
+                    hc_done = true
+                } else if sdrefagg {
+                    // Refinement/aggregate dictionaries are not required for the symbol-mode fixture.
+                    hc_done = true
+                } else {
+                    let sym = jb_decode_generic_mq(
+                        mut mq, mut gb, symwidth.to_u64(), hcheight.to_u64(), template,
+                        atx1, aty1, atx2, aty2, atx3, aty3, atx4, aty4,
+                    )
+                    news.push(sym)
+                }
             }
-            let sym = jb_decode_generic_mq(
-                mut mq, mut gb, symwidth.to_u64(), hcheight.to_u64(), template,
-                atx1, aty1, atx2, aty2, atx3, aty3, atx4, aty4,
-            )
-            news.push(sym)
         }
     }
     let total = in_syms.len() + news.len()

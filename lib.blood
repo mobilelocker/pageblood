@@ -1310,6 +1310,66 @@ test "jbig2 generic region still decodes ink" {
     }
 }
 
+fn jbig2_mono_stats(img: DecodedImage) -> (u64, u64, u64) {
+    match img.data {
+        ImgData.Mono1Bit(bits) => {
+            let stride = (img.width + 7) / 8
+            let ink: u64 = 0
+            let top: u64 = 0
+            let bot: u64 = 0
+            let y: u64 = 0
+            while y < img.height {
+                let x: u64 = 0
+                while x < img.width {
+                    let bi = y * stride + (x >> 3)
+                    if bi < bits.len() {
+                        let bit = (bits[bi] >> (7 - (x & 7)).to_u8()) & 1
+                        if bit != 0 {
+                            ink = ink + 1
+                            if y < 200 { top = top + 1 }
+                            if y >= 400 { bot = bot + 1 }
+                        }
+                    }
+                    x = x + 1
+                }
+                y = y + 1
+            }
+            (ink, top, bot)
+        },
+        _ => (0, 0, 0),
+    }
+}
+
+fn jbig2_assert_symbol_page(page: [u8], globals: [u8], ink_want: u64, need_lower: bool) {
+    match decode_jbig2_image(page, globals, 850, 1100) {
+        Option.Some(img) => {
+            assert img.width == 850 && img.height == 1100
+            let (ink, top, bot) = jbig2_mono_stats(img)
+            assert ink == ink_want
+            assert top > 200
+            if need_lower { assert bot > 200 }
+        },
+        Option.None => assert false,
+    }
+}
+
+test "jbig2 symbol-mode sparse page matches reference ink" {
+    jbig2_assert_symbol_page(jbig2_sparse_page(), jbig2_sparse_globals(), 9903, false)
+}
+
+test "jbig2 symbol-mode scan page matches reference ink" {
+    jbig2_assert_symbol_page(jbig2_scan_page(), jbig2_scan_globals(), 82715, true)
+}
+
+test "jbig2 symbol-mode file header stream matches reference ink" {
+    jbig2_assert_symbol_page(jbig2_scan_file(), [], 82715, true)
+}
+
+test "jbig2 symbol-mode shared globals decode both pages" {
+    jbig2_assert_symbol_page(jbig2_two_page0(), jbig2_two_globals(), 82715, true)
+    jbig2_assert_symbol_page(jbig2_two_page1(), jbig2_two_globals(), 84539, true)
+}
+
 test "opentype fontfile3 unwraps cff outlines" {
     let otf: Vec<u8> = [
         0x4F, 0x54, 0x54, 0x4F, 0x00, 0x01, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x43, 0x46, 0x46, 0x20,
