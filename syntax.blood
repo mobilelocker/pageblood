@@ -939,6 +939,13 @@ pub fn doc_add_system_font(mut doc: PdfDoc, key: str, move font_bytes: Vec<u8>) 
     doc.sys_fonts.push(SysFont { key: key.clone(), bytes: font_bytes })
 }
 
+fn attach_bundled_fallback(move doc: PdfDoc) -> PdfDoc {
+    if doc.sys_fonts.len() == 0 {
+        doc_add_system_font(mut doc, "times", bundled_tinos_bytes())
+    }
+    doc
+}
+
 fn ascii_lower_str(s: str) -> str {
     let b = std.bytes.of_str(s)
     let out = std.bytes.Bytes.with_capacity(b.len())
@@ -1353,7 +1360,7 @@ pub fn load_pdf(move bytes: Vec<u8>) -> PdfDoc fails { PdfError } {
             if rt.len() == 0 {
                 fail PdfError { msg: "startxref not found and repair failed", at: 0 }
             }
-            return PdfDoc { bytes: bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] }
+            return attach_bundled_fallback(move PdfDoc { bytes: bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] })
         },
         Option.Some(start) => {
             let cur = start
@@ -1380,7 +1387,7 @@ pub fn load_pdf(move bytes: Vec<u8>) -> PdfDoc fails { PdfError } {
                             if rt.len() == 0 {
                                 fail PdfError { msg: "xref parse failed and repair failed", at: cur }
                             }
-                            return PdfDoc { bytes: bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] }
+                            return attach_bundled_fallback(move PdfDoc { bytes: bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] })
                         }
                         break
                     },
@@ -1400,12 +1407,12 @@ pub fn load_pdf(move bytes: Vec<u8>) -> PdfDoc fails { PdfError } {
                     },
                 }
             }
-            let doc = PdfDoc { bytes: bytes, xref: xref, trailer: first_trailer, password: "", sys_fonts: [] }
+            let doc = attach_bundled_fallback(move PdfDoc { bytes: bytes, xref: xref, trailer: first_trailer, password: "", sys_fonts: [] })
             let pages_ok: bool = try { get_page_refs(doc)?.len() > 0 } catch { PdfError { .. } => false }
             if !pages_ok {
                 let (rx, rt) = repair_xref(doc.bytes)
                 if rt.len() > 0 {
-                    return PdfDoc { bytes: doc.bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] }
+                    return attach_bundled_fallback(move PdfDoc { bytes: doc.bytes, xref: rx, trailer: rt, password: "", sys_fonts: [] })
                 }
             }
             doc
