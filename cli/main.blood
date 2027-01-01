@@ -12,22 +12,16 @@ fn try_load_sys_font(mut doc: pageblood.PdfDoc, key: str, path: str) needs { std
 }
 
 fn load_os_fallback_fonts(mut doc: pageblood.PdfDoc) needs { std.sys.Host } {
-    // Bundled Apache 2.0 metric-compatible Times serif fallback (15.6 KB WinAnsi subset)
-    try_load_sys_font(mut doc, "times", "assets/fonts/Tinos-Regular-WinAnsi.ttf")
-    // Windows standard fonts (override/augment when available)
+    // Bundled Standard-14 faces are registered by load_pdf. OS fonts still augment
+    // keys such as arialnarrow when those files exist.
     try_load_sys_font(mut doc, "arialnarrow", "C:\\Windows\\Fonts\\ARIALN.TTF")
     try_load_sys_font(mut doc, "arial", "C:\\Windows\\Fonts\\arial.ttf")
     try_load_sys_font(mut doc, "arialbd", "C:\\Windows\\Fonts\\arialbd.ttf")
-    if doc.sys_fonts.len() <= 1 {
-        try_load_sys_font(mut doc, "times", "C:\\Windows\\Fonts\\times.ttf")
-    }
+    try_load_sys_font(mut doc, "times", "C:\\Windows\\Fonts\\times.ttf")
     try_load_sys_font(mut doc, "courier", "C:\\Windows\\Fonts\\cour.ttf")
-    // Linux common fallbacks
-    if doc.sys_fonts.len() <= 1 {
-        try_load_sys_font(mut doc, "arial", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
-        try_load_sys_font(mut doc, "arialbd", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
-        try_load_sys_font(mut doc, "courier", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
-    }
+    try_load_sys_font(mut doc, "arial", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf")
+    try_load_sys_font(mut doc, "arialbd", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+    try_load_sys_font(mut doc, "courier", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf")
 }
 
 fn print_pdf_info(doc: pageblood.PdfDoc) needs { std.sys.Stdio } fails { pageblood.PdfError, std.sys.IoError } {

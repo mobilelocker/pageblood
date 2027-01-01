@@ -4,6 +4,9 @@ All notable changes to `pageblood` are documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Standard-14 Arimo and Cousine fallbacks (`arimo_fallback.blood`, `cousine_fallback.blood`, `tinos_fallback.blood`, `syntax.blood`, `lib.blood`):** `load_pdf` registers Apache 2.0 WinAnsi subsets of Arimo (Helvetica/Arial), Cousine (Courier), and Tinos (Times), including Bold/Italic/BoldItalic, when `sys_fonts` is empty. `match_system_font` maps Helvetica* to Arimo and Courier* to Cousine instead of falling through to Tinos. Symbol and ZapfDingbats stay unmapped.
+
 ### Fixed
 - **JBIG2 symbol-mode text regions (`jbig2_jpx.blood`, `jbig2_symbol_fixtures.blood`, `lib.blood`):** After the last symbol-dictionary height class, consume the terminating IADW OOB before decoding export flags. Skipping that OOB desynchronized IAEX, exported the wrong symbol count, and rendered `jbig2 -s` pages as a misplaced strip. Arithmetic unrefined `jbig2 -p -s` pages, headered `-s` files, and two pages sharing `/JBIG2Globals` now match the reference decode. Huffman and refinement remain unimplemented; current `jbig2enc` default `-s` output is arithmetic and unrefined, and `-r` is broken in jbig2enc 0.29.
 - **Text line matrix for `Td`/`TD`/`T*`/`'`/`"` (`text.blood`, `lib.blood`):** `extract_page_text_spans` now moves from the text line matrix, so a new line starts at the line origin instead of the end of the previous string. `extract_page_text` tracks the same line `y` and emits text from `'` and `"`.

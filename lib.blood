@@ -1501,9 +1501,90 @@ test "unembedded helvetica uses bundled outline fallback" {
         if pm.rgb[i] < 80 { dark = dark + 1 }
         i = i + 3
     }
-    // Stroke fallback draws thin hairlines; Tinos outlines fill the counters and stems.
+    // Stroke fallback draws thin hairlines; Arimo outlines fill the counters and stems.
     assert ink > 80
     assert dark > 40
+    match match_system_font(doc.sys_fonts, "Helvetica") {
+        Option.Some(fb) => assert fb.len() == bundled_arimo_bytes().len() && fb[0] == bundled_arimo_bytes()[0],
+        Option.None => assert false,
+    }
+}
+
+fn std14_font_bytes_eq(a: [u8], b: [u8]) -> bool {
+    if a.len() != b.len() || a.len() == 0 { return false }
+    let i: u64 = 0
+    while i < a.len() {
+        if a[i] != b[i] { return false }
+        i = i + 1
+    }
+    true
+}
+
+fn std14_unembedded_pdf(base_font: str) -> str {
+    "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 80]/Resources<</Font<</F1<</Type/Font/Subtype/Type1/BaseFont/${base_font}>>>>>>/Contents 4 0 R>>endobj\n4 0 obj<</Length 44>>stream\nBT /F1 36 Tf 16 24 Td (Hello) Tj ET\nendstream endobj\ntrailer<</Size 5/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+}
+
+test "unembedded helvetica courier and times select matching bundled fallbacks" {
+    let helv = load_pdf(std.bytes.of_str(std14_unembedded_pdf("Helvetica")))?
+    let cour = load_pdf(std.bytes.of_str(std14_unembedded_pdf("Courier")))?
+    let times = load_pdf(std.bytes.of_str(std14_unembedded_pdf("Times-Roman")))?
+    assert helv.sys_fonts.len() >= 12
+    match match_system_font(helv.sys_fonts, "Helvetica") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_arimo_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(helv.sys_fonts, "Helvetica-Bold") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_arimo_bold_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(helv.sys_fonts, "Helvetica-Oblique") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_arimo_italic_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(helv.sys_fonts, "Helvetica-BoldOblique") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_arimo_bolditalic_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(cour.sys_fonts, "Courier") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_cousine_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(cour.sys_fonts, "Courier-Bold") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_cousine_bold_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(times.sys_fonts, "Times-Roman") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_tinos_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(times.sys_fonts, "Times-Bold") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_tinos_bold_bytes()),
+        Option.None => assert false,
+    }
+    match match_system_font(times.sys_fonts, "Times-Italic") {
+        Option.Some(fb) => assert std14_font_bytes_eq(fb, bundled_tinos_italic_bytes()),
+        Option.None => assert false,
+    }
+    // Helvetica must not fall through to the Times/Tinos face.
+    match match_system_font(helv.sys_fonts, "Helvetica") {
+        Option.Some(fb) => assert !std14_font_bytes_eq(fb, bundled_tinos_bytes()),
+        Option.None => assert false,
+    }
+    let pm_h = render_page_to_pixmap(helv, 0, 72.0)?
+    let pm_c = render_page_to_pixmap(cour, 0, 72.0)?
+    let ink_h: u64 = 0
+    let ink_c: u64 = 0
+    let i: u64 = 0
+    while i + 2 < pm_h.rgb.len() {
+        if pm_h.rgb[i] < 250 { ink_h = ink_h + 1 }
+        i = i + 3
+    }
+    i = 0
+    while i + 2 < pm_c.rgb.len() {
+        if pm_c.rgb[i] < 250 { ink_c = ink_c + 1 }
+        i = i + 3
+    }
+    assert ink_h > 80 && ink_c > 80
 }
 
 test "type0 identity-h span widths use descendant /W and /DW" {
