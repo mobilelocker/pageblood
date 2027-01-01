@@ -1445,3 +1445,41 @@ test "unembedded helvetica uses bundled outline fallback" {
     assert ink > 80
     assert dark > 40
 }
+
+test "type0 identity-h span widths use descendant /W and /DW" {
+    let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n4 beginbfchar\n<0041> <0041>\n<0042> <0042>\n<0043> <0043>\n<0044> <0044>\nendbfchar\nendcmap\nend\nend\n"
+    let content_w = "BT /F1 7.5 Tf 48 100 Td <00410042> Tj ET\n"
+    let pdf_w = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 6 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type0/BaseFont/TestCID/Encoding/Identity-H/DescendantFonts[5 0 R]/ToUnicode 7 0 R>>endobj\n5 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/TestCID/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000/W[65[500 600]]>>endobj\n6 0 obj<</Length ${content_w.len()}>>stream\n${content_w}endstream endobj\n7 0 obj<</Length ${cmap.len()}>>stream\n${cmap}endstream endobj\ntrailer<</Size 8/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+    let doc_w = load_pdf(std.bytes.of_str(pdf_w))?
+    let spans_w = extract_page_text_spans(doc_w, 0)?
+    assert spans_w.len() == 1
+    assert spans_w[0].text == "AB"
+    let expect_ab = (500.0 + 600.0) / 1000.0 * 7.5
+    assert std.f64.abs(spans_w[0].width - expect_ab) < 0.001
+
+    let content_tj = "BT /F1 7.5 Tf 48 100 Td [<0041> 0 <0042>] TJ ET\n"
+    let pdf_tj = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 6 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type0/BaseFont/TestCID/Encoding/Identity-H/DescendantFonts[5 0 R]/ToUnicode 7 0 R>>endobj\n5 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/TestCID/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000/W[65[500 600]]>>endobj\n6 0 obj<</Length ${content_tj.len()}>>stream\n${content_tj}endstream endobj\n7 0 obj<</Length ${cmap.len()}>>stream\n${cmap}endstream endobj\ntrailer<</Size 8/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+    let doc_tj = load_pdf(std.bytes.of_str(pdf_tj))?
+    let spans_tj = extract_page_text_spans(doc_tj, 0)?
+    assert spans_tj.len() == 1
+    assert spans_tj[0].text == "AB"
+    assert std.f64.abs(spans_tj[0].width - expect_ab) < 0.001
+
+    let content_dw = "BT /F1 7.5 Tf 48 100 Td <0043> Tj ET\n"
+    let pdf_dw = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 6 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type0/BaseFont/TestCID/Encoding/Identity-H/DescendantFonts[5 0 R]/ToUnicode 7 0 R>>endobj\n5 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/TestCID/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 400/W[65[500 600]]>>endobj\n6 0 obj<</Length ${content_dw.len()}>>stream\n${content_dw}endstream endobj\n7 0 obj<</Length ${cmap.len()}>>stream\n${cmap}endstream endobj\ntrailer<</Size 8/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+    let doc_dw = load_pdf(std.bytes.of_str(pdf_dw))?
+    let spans_dw = extract_page_text_spans(doc_dw, 0)?
+    assert spans_dw.len() == 1
+    assert spans_dw[0].text == "C"
+    let expect_dw = 400.0 / 1000.0 * 7.5
+    assert std.f64.abs(spans_dw[0].width - expect_dw) < 0.001
+
+    let content_def = "BT /F1 7.5 Tf 48 100 Td <0044> Tj ET\n"
+    let pdf_def = "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 6 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type0/BaseFont/TestCID/Encoding/Identity-H/DescendantFonts[5 0 R]/ToUnicode 7 0 R>>endobj\n5 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/TestCID/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/W[65[500 600]]>>endobj\n6 0 obj<</Length ${content_def.len()}>>stream\n${content_def}endstream endobj\n7 0 obj<</Length ${cmap.len()}>>stream\n${cmap}endstream endobj\ntrailer<</Size 8/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+    let doc_def = load_pdf(std.bytes.of_str(pdf_def))?
+    let spans_def = extract_page_text_spans(doc_def, 0)?
+    assert spans_def.len() == 1
+    assert spans_def[0].text == "D"
+    let expect_def = 1000.0 / 1000.0 * 7.5
+    assert std.f64.abs(spans_def[0].width - expect_def) < 0.001
+}

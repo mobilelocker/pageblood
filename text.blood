@@ -352,13 +352,21 @@ struct FontMetrics {
     first_char: u64,
     widths: Vec<f64>,      // simple font widths (1/1000 em)
     cid_map: Map<u64, f64>, // CID -> width (1/1000 em)
+    two_byte: bool,        // Type0 / Identity-H / Identity-V: 2-byte CIDs
+    dw: f64,               // CID default width (1/1000 em); PDF default 1000
 }
 
 fn font_metrics_empty() -> FontMetrics {
-    FontMetrics { first_char: 0, widths: [], cid_map: Map.new() }
+    FontMetrics { first_char: 0, widths: [], cid_map: Map.new(), two_byte: false, dw: 1000.0 }
 }
 
 fn font_metrics_lookup(fm: FontMetrics, base_font: str, code: u64) -> f64 {
+    if fm.two_byte {
+        match fm.cid_map.lookup(code) {
+            Option.Some(w) => return w / 1000.0,
+            Option.None => return fm.dw / 1000.0,
+        }
+    }
     if fm.widths.len() > 0 && code >= fm.first_char {
         let idx = code - fm.first_char
         if idx < fm.widths.len() && fm.widths[idx] > 0.0 {
@@ -372,8 +380,54 @@ fn font_metrics_lookup(fm: FontMetrics, base_font: str, code: u64) -> f64 {
     std14_approx_advance(base_font, code)
 }
 
+// Sum glyph advances in em units. Identity-H/V strings are 2-byte CIDs.
+fn raw_string_advance(fm: FontMetrics, base_font: str, raw: [u8]) -> f64 {
+    let w: f64 = 0.0
+    let ci: u64 = 0
+    if fm.two_byte {
+        while ci + 1 < raw.len() {
+            let cid = (raw[ci].to_u64() << 8) | raw[ci + 1].to_u64()
+            w = w + font_metrics_lookup(fm, base_font, cid)
+            ci = ci + 2
+        }
+    } else {
+        while ci < raw.len() {
+            w = w + font_metrics_lookup(fm, base_font, raw[ci].to_u64())
+            ci = ci + 1
+        }
+    }
+    w
+}
+
+fn raw_string_advance_fallback(base_font: str, raw: [u8]) -> f64 {
+    let w: f64 = 0.0
+    let ci: u64 = 0
+    while ci < raw.len() {
+        w = w + std14_approx_advance(base_font, raw[ci].to_u64())
+        ci = ci + 1
+    }
+    w
+}
+
 fn load_font_metrics(doc: PdfDoc, fdef: [DictEntry]) -> FontMetrics fails { PdfError } {
     let fm = font_metrics_empty()
+    match dict_get_name(fdef, "Subtype") {
+        Option.Some(st) => {
+            if st == "Type0" { fm.two_byte = true }
+        },
+        Option.None => (),
+    }
+    match dict_get(fdef, "Encoding") {
+        Option.Some(eo) => {
+            match resolve(doc, eo.clone())? {
+                PdfObj.Name(enc) => {
+                    if enc == "Identity-H" || enc == "Identity-V" { fm.two_byte = true }
+                },
+                _ => (),
+            }
+        },
+        Option.None => (),
+    }
     match dict_get_int(fdef, "FirstChar") {
         Option.Some(fc) => { if fc >= 0 { fm.first_char = fc.to_u64() } },
         Option.None => (),
@@ -400,6 +454,12 @@ fn load_font_metrics(doc: PdfDoc, fdef: [DictEntry]) -> FontMetrics fails { PdfE
                     if dfa.len() > 0 {
                         match resolve(doc, dfa[0].clone())? {
                             PdfObj.Dict(cfd) => {
+                                match dict_get(cfd, "DW") {
+                                    Option.Some(dwo) => {
+                                        fm.dw = obj_as_f64(resolve(doc, dwo.clone())?)
+                                    },
+                                    Option.None => (),
+                                }
                                 match dict_get(cfd, "W") {
                                     Option.Some(wo) => {
                                         match resolve(doc, wo.clone())? {
@@ -579,17 +639,12 @@ pub fn extract_page_text_spans(doc: PdfDoc, page_index: u64) -> Vec<TextSpan> fa
                     }
                     if txt.len() > 0 {
                         let bnm = if cur_font >= 0 && cur_font.to_u64() < font_base.len() { font_base[cur_font.to_u64()] } else { "Helvetica" }
-                        let w: f64 = 0.0
-                        let ci: u64 = 0
-                        while ci < raw.len() {
-                            let adv = if cur_font >= 0 && cur_font.to_u64() < font_metrics.len() {
-                                font_metrics_lookup(font_metrics[cur_font.to_u64()], bnm, raw[ci].to_u64())
-                            } else {
-                                std14_approx_advance(bnm, raw[ci].to_u64())
-                            }
-                            w = w + adv * font_size
-                            ci = ci + 1
+                        let adv_em = if cur_font >= 0 && cur_font.to_u64() < font_metrics.len() {
+                            raw_string_advance(font_metrics[cur_font.to_u64()], bnm, raw)
+                        } else {
+                            raw_string_advance_fallback(bnm, raw)
                         }
+                        let w = adv_em * font_size
                         let (px, py) = mat_apply(ctm, tx, ty)
                         let sc = approx_sqrt(ctm.a * ctm.a + ctm.b * ctm.b)
                         if sc < 0.001 { sc = 1.0 }
@@ -618,16 +673,12 @@ pub fn extract_page_text_spans(doc: PdfDoc, page_index: u64) -> Vec<TextSpan> fa
                                     decode_pdf_text_bytes(raw, Option.None)
                                 }
                                 combined.push(part)
-                                let ci: u64 = 0
-                                while ci < raw.len() {
-                                    let adv = if cur_font >= 0 && cur_font.to_u64() < font_metrics.len() {
-                                        font_metrics_lookup(font_metrics[cur_font.to_u64()], bnm, raw[ci].to_u64())
-                                    } else {
-                                        std14_approx_advance(bnm, raw[ci].to_u64())
-                                    }
-                                    tx = tx + adv * font_size
-                                    ci = ci + 1
+                                let adv_em = if cur_font >= 0 && cur_font.to_u64() < font_metrics.len() {
+                                    raw_string_advance(font_metrics[cur_font.to_u64()], bnm, raw)
+                                } else {
+                                    raw_string_advance_fallback(bnm, raw)
                                 }
+                                tx = tx + adv_em * font_size
                             },
                             PdfObj.Int(n) => {
                                 if n < -150 { combined.push(" ") }
