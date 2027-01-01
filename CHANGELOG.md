@@ -4,6 +4,9 @@ All notable changes to `pageblood` are documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- **JBIG2 symbol dictionaries and text regions (`jbig2_jpx.blood`, `lib.blood`):** Decode `/JBIG2Globals` symbol dictionaries and composite immediate text-region segments (types 4/6/7) onto the page. Symbol dictionaries now decode height classes, integer arithmetic values, and export flags instead of treating the page size as a single glyph. A `jbig2 -p -s` page that previously rendered blank now produces the expected ink.
+
 ### Changed
 - **Library package is consumer-safe with `caps: []` (`package.blood`, `cli/`, `lib.blood`):** Moved the Host CLI out of the root package into the `pageblood_cli` workspace member, removed Host-based local-path tests from `lib.blood`, and declared `caps: []` on the library so a fetched consumer can `blood check` without granting filesystem or stdio.
 

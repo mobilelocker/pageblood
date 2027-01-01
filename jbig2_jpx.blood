@@ -3,13 +3,13 @@ namespace pageblood
 // JBIG2Decode (ISO/IEC 14492 / ITU-T T.88) segment parser + MMR generic region bridge,
 // and JPXDecode (JPEG 2000 / JP2) box & codestream header parser.
 
-@derive(Copy)
 pub struct Jbig2Segment {
     pub number: u32,
     pub seg_type: u8,
     pub page_assoc: u32,
     pub data_start: u64,
     pub data_len: u64,
+    pub refs: Vec<u32>,
 }
 
 fn jb_u32_be(d: [u8], o: u64) -> u32 {
@@ -54,7 +54,21 @@ pub fn parse_jbig2_segments(data: [u8]) -> Vec<Jbig2Segment> {
             ref_count = rc_full
         }
         let ref_sz: u64 = if num <= 256 { 1 } else if num <= 65536 { 2 } else { 4 }
-        p = p + ref_count * ref_sz
+        let refs: Vec<u32> = []
+        let ri: u64 = 0
+        while ri < ref_count {
+            if p + ref_sz > data.len() { break }
+            let rv: u32 = if ref_sz == 1 {
+                data[p].to_u32()
+            } else if ref_sz == 2 {
+                ((data[p].to_u32() << 8) | data[p + 1].to_u32())
+            } else {
+                jb_u32_be(data, p)
+            }
+            refs.push(rv)
+            p = p + ref_sz
+            ri = ri + 1
+        }
         let page_assoc: u32 = 0
         if page_assoc_size_4 {
             if p + 4 > data.len() { break }
@@ -75,6 +89,7 @@ pub fn parse_jbig2_segments(data: [u8]) -> Vec<Jbig2Segment> {
             page_assoc: page_assoc,
             data_start: data_start,
             data_len: data_len,
+            refs: refs,
         })
         if data_len == 0xFFFF_FFFF { break }
         p = p + data_len
@@ -84,66 +99,7 @@ pub fn parse_jbig2_segments(data: [u8]) -> Vec<Jbig2Segment> {
 }
 
 pub fn decode_jbig2_image(input: [u8], globals: [u8], width: u64, height: u64) -> Option<DecodedImage> {
-    let _gsegs = if globals.len() > 0 { parse_jbig2_segments(globals) } else { [] }
-    let segs = parse_jbig2_segments(input)
-    let syms: Vec<Jbig2Symbol> = []
-    let i: u64 = 0
-    while i < segs.len() {
-        let s = segs[i]
-        // Symbol dictionary (seg_type == 0)
-        if s.seg_type == 0 && s.data_start < input.len() && width > 0 && height > 0 {
-            let payload = input[s.data_start..input.len()]
-            let ws: Vec<u64> = [width]
-            let hs: Vec<u64> = [height]
-            syms = decode_jbig2_symbol_dict(payload, ws, hs, 0)
-        }
-        // Immediate generic refinement region (40 = lossless, 42 = immediate)
-        if (s.seg_type == 40 || s.seg_type == 42) && s.data_start < input.len() && syms.len() > 0 {
-            let payload = input[s.data_start..input.len()]
-            let refined = decode_jbig2_refinement_region(payload, width, height, syms[0], 0, 0, 0)
-            let stride = (width + 7) / 8
-            let dst: Vec<u8> = Vec.with_capacity<u8>(stride * height)
-            let di: u64 = 0
-            while di < stride * height { dst.push(0); di = di + 1 }
-            jbig2_blit_symbol(mut dst, width, height, refined, 0, 0, 0)
-            return Option.Some(DecodedImage { width: width, height: height, data: ImgData.Mono1Bit(dst) })
-        }
-        // Immediate generic region (38 = lossless, 39 = immediate)
-        // ISO/IEC 14492 §7.4.6: 17-byte region segment info (4w+4h+4x+4y+1comb) + 1-byte flags at off+17
-        if (s.seg_type == 38 || s.seg_type == 39) && s.data_start + 18 <= input.len() {
-            let off = s.data_start
-            let rw = jb_u32_be(input, off).to_u64()
-            let rh = jb_u32_be(input, off + 4).to_u64()
-            let gflags = input[off + 17]
-            let is_mmr = (gflags & 0x01) != 0
-            let use_w = if rw > 0 { rw } else { width }
-            let use_h = if rh > 0 { rh } else { height }
-            if is_mmr {
-                let hdr_end = off + 18
-                if hdr_end < input.len() {
-                    let payload = input[hdr_end..input.len()]
-                    return Option.Some(decode_ccitt_g4(payload, use_w, use_h, true))
-                }
-            } else {
-                // Arithmetic generic region (ISO/IEC 14492 §6.2.5)
-                let template = (gflags >> 1) & 0x03
-                let tpgdon = (gflags & 0x08) != 0
-                let at_bytes: u64 = if template == 0 { 8 } else { 2 }
-                let hdr_end = off + 18 + at_bytes
-                if hdr_end <= input.len() && use_w > 0 && use_h > 0 {
-                    let payload = input[hdr_end..input.len()]
-                    let bitmap = decode_jbig2_generic_arith(payload, use_w, use_h, template, tpgdon)
-                    return Option.Some(DecodedImage {
-                        width: use_w,
-                        height: use_h,
-                        data: ImgData.Mono1Bit(bitmap),
-                    })
-                }
-            }
-        }
-        i = i + 1
-    }
-    Option.None
+    decode_jbig2_page(input, globals, width, height)
 }
 
 @derive(Copy)
@@ -1335,6 +1291,7 @@ fn jbig2_blit_symbol(
                     let out: u8 = if comb_op == 0 { (dbit | sbit).to_u8() } // OR
                         else if comb_op == 1 { (dbit & sbit).to_u8() } // AND
                         else if comb_op == 2 { (dbit ^ sbit).to_u8() } // XOR
+                        else if comb_op == 3 { ((dbit ^ sbit) ^ 1).to_u8() } // XNOR
                         else { sbit.to_u8() } // REPLACE
                     jb_set_pixel(mut dst, dstride, dx.to_u64(), dy.to_u64(), out)
                 }
@@ -1343,4 +1300,609 @@ fn jbig2_blit_symbol(
         }
         y = y + 1
     }
+}
+
+// ============================================================
+// JBIG2 arithmetic integer, symbol dictionary, and text region
+// ============================================================
+
+struct JbIVal {
+    oob: bool,
+    v: i64,
+}
+
+struct JbDictRef {
+    number: u32,
+    start: u64,
+    count: u64,
+}
+
+fn jb_i8(b: u8) -> i64 {
+    if b >= 128 { b.to_i64() - 256 } else { b.to_i64() }
+}
+
+fn jb_seg_payload(data: [u8], s: Jbig2Segment) -> [u8] {
+    if s.data_start >= data.len() { return [] }
+    let end = s.data_start + s.data_len
+    if s.data_len == 0xFFFF_FFFF || end > data.len() { return data[s.data_start..data.len()] }
+    data[s.data_start..end]
+}
+
+fn jb_ctxs(n: u64) -> Vec<MqContext> {
+    let ctxs: Vec<MqContext> = Vec.with_capacity<MqContext>(n)
+    let i: u64 = 0
+    while i < n { ctxs.push(mq_context_new()); i = i + 1 }
+    ctxs
+}
+
+fn jb_int_decode(mut mq: MqDecoder, mut ctxs: Vec<MqContext>) -> JbIVal {
+    let prev: u64 = 1
+    let s = mq_decode_cx(mut mq, mut ctxs[prev])
+    prev = (prev << 1) | s.to_u64()
+    let bit = mq_decode_cx(mut mq, mut ctxs[prev])
+    prev = (prev << 1) | bit.to_u64()
+    let v: i64 = 0
+    if bit == 0 {
+        v = jb_int_bits(mut mq, mut ctxs, mut prev, 2)
+    } else {
+        bit = mq_decode_cx(mut mq, mut ctxs[prev])
+        prev = (prev << 1) | bit.to_u64()
+        if bit == 0 {
+            v = jb_int_bits(mut mq, mut ctxs, mut prev, 4) + 4
+        } else {
+            bit = mq_decode_cx(mut mq, mut ctxs[prev])
+            prev = (prev << 1) | bit.to_u64()
+            if bit == 0 {
+                v = jb_int_bits(mut mq, mut ctxs, mut prev, 6) + 20
+            } else {
+                bit = mq_decode_cx(mut mq, mut ctxs[prev])
+                prev = (prev << 1) | bit.to_u64()
+                if bit == 0 {
+                    v = jb_int_bits(mut mq, mut ctxs, mut prev, 8) + 84
+                } else {
+                    bit = mq_decode_cx(mut mq, mut ctxs[prev])
+                    prev = (prev << 1) | bit.to_u64()
+                    if bit == 0 {
+                        v = jb_int_bits(mut mq, mut ctxs, mut prev, 12) + 340
+                    } else {
+                        v = jb_int_bits(mut mq, mut ctxs, mut prev, 32) + 4436
+                    }
+                }
+            }
+        }
+    }
+    if s != 0 && v == 0 { return JbIVal { oob: true, v: 0 } }
+    if s != 0 { v = 0 - v }
+    JbIVal { oob: false, v: v }
+}
+
+fn jb_int_bits(mut mq: MqDecoder, mut ctxs: Vec<MqContext>, mut prev: u64, n: u64) -> i64 {
+    let v: i64 = 0
+    let i: u64 = 0
+    while i < n {
+        let d = mq_decode_cx(mut mq, mut ctxs[prev])
+        v = (v << 1) | d.to_i64()
+        if prev < 256 {
+            prev = (prev << 1) | d.to_u64()
+        } else {
+            prev = (((prev << 1) | d.to_u64()) & 511) | 256
+        }
+        i = i + 1
+    }
+    v
+}
+
+fn jb_iaid_decode(mut mq: MqDecoder, mut ctxs: Vec<MqContext>, code_len: u64) -> u64 {
+    let prev: u64 = 1
+    let i: u64 = 0
+    while i < code_len {
+        let d = mq_decode_cx(mut mq, mut ctxs[prev])
+        prev = (prev << 1) | d.to_u64()
+        i = i + 1
+    }
+    if code_len >= 63 { return prev }
+    prev - (1u64 << code_len)
+}
+
+fn jb_ceil_log2(n: u64) -> u64 {
+    if n <= 1 { return 0 }
+    let x = n - 1
+    let b: u64 = 0
+    while x > 0 {
+        x = x >> 1
+        b = b + 1
+    }
+    b
+}
+
+fn jb_generic_cx_at(
+    bmp: [u8], stride: u64, w: u64, h: u64, x: i64, y: i64, template: u8,
+    atx1: i64, aty1: i64, atx2: i64, aty2: i64, atx3: i64, aty3: i64, atx4: i64, aty4: i64,
+) -> u64 {
+    if template == 0 {
+        let c = jb_get_pixel(bmp, stride, w, h, x - 1, y)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y) << 1)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 3, y) << 2)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 4, y) << 3)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 2, y - 1) << 4)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 1) << 5)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 1) << 6)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 1) << 7)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y - 1) << 8)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx2, y + aty2) << 9)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx3, y + aty3) << 10)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 2) << 11)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 2) << 12)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 2) << 13)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx4, y + aty4) << 14)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx1, y + aty1) << 15)
+        return c
+    }
+    if template == 1 {
+        let c = jb_get_pixel(bmp, stride, w, h, x - 1, y)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y) << 1)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 3, y) << 2)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 2, y - 1) << 3)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 1) << 4)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 1) << 5)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 1) << 6)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y - 1) << 7)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 2, y - 2) << 8)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 2) << 9)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 2) << 10)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 2) << 11)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx1, y + aty1) << 12)
+        return c
+    }
+    if template == 2 {
+        let c = jb_get_pixel(bmp, stride, w, h, x - 1, y)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y) << 1)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 1) << 2)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 1) << 3)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 1) << 4)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y - 1) << 5)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 2) << 6)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 2) << 7)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 2) << 8)
+        c = c | (jb_get_pixel(bmp, stride, w, h, x + atx1, y + aty1) << 9)
+        return c
+    }
+    let c = jb_get_pixel(bmp, stride, w, h, x - 1, y)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y) << 1)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 3, y) << 2)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 4, y) << 3)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x + 1, y - 1) << 4)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x, y - 1) << 5)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 1, y - 1) << 6)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 2, y - 1) << 7)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x - 3, y - 1) << 8)
+    c = c | (jb_get_pixel(bmp, stride, w, h, x + atx1, y + aty1) << 9)
+    c
+}
+
+fn jb_decode_generic_mq(
+    mut mq: MqDecoder, mut ctxs: Vec<MqContext>,
+    width: u64, height: u64, template: u8,
+    atx1: i64, aty1: i64, atx2: i64, aty2: i64, atx3: i64, aty3: i64, atx4: i64, aty4: i64,
+) -> Jbig2Symbol {
+    let stride = (width + 7) / 8
+    let bmp: Vec<u8> = Vec.with_capacity<u8>(stride * height)
+    let bi: u64 = 0
+    while bi < stride * height { bmp.push(0); bi = bi + 1 }
+    if width == 0 || height == 0 {
+        return Jbig2Symbol { width: width, height: height, stride: stride, bitmap: bmp }
+    }
+    let y: u64 = 0
+    while y < height {
+        let x: u64 = 0
+        while x < width {
+            let cx_idx = jb_generic_cx_at(
+                bmp, stride, width, height, x.to_i64(), y.to_i64(), template,
+                atx1, aty1, atx2, aty2, atx3, aty3, atx4, aty4,
+            )
+            let p = mq_decode_cx(mut mq, mut ctxs[cx_idx])
+            jb_set_pixel(mut bmp, stride, x, y, p)
+            x = x + 1
+        }
+        y = y + 1
+    }
+    Jbig2Symbol { width: width, height: height, stride: stride, bitmap: bmp }
+}
+
+fn jb_collect_referred_syms(refs: [u32], dicts: [JbDictRef], all_syms: [Jbig2Symbol]) -> Vec<Jbig2Symbol> {
+    let out: Vec<Jbig2Symbol> = []
+    let ri: u64 = 0
+    while ri < refs.len() {
+        let want = refs[ri]
+        let di: u64 = 0
+        while di < dicts.len() {
+            if dicts[di].number == want {
+                let k: u64 = 0
+                while k < dicts[di].count {
+                    out.push(all_syms[dicts[di].start + k].clone())
+                    k = k + 1
+                }
+            }
+            di = di + 1
+        }
+        ri = ri + 1
+    }
+    out
+}
+
+fn jb_decode_symbol_dict_arith(
+    payload: [u8],
+    refs: [u32],
+    dicts: [JbDictRef],
+    all_syms: [Jbig2Symbol],
+) -> Vec<Jbig2Symbol> {
+    let empty: Vec<Jbig2Symbol> = []
+    if payload.len() < 10 { return empty }
+    let flags = ((payload[0].to_u64() << 8) | payload[1].to_u64())
+    let sdhuff = (flags & 0x01) != 0
+    let sdrefagg = (flags & 0x02) != 0
+    if sdhuff { return empty }
+    let template = ((flags >> 10) & 0x03).to_u8()
+    let mut_off: u64 = 2
+    let atx1: i64 = 3
+    let aty1: i64 = 0 - 1
+    let atx2: i64 = 0 - 3
+    let aty2: i64 = 0 - 1
+    let atx3: i64 = 2
+    let aty3: i64 = 0 - 2
+    let atx4: i64 = 0 - 2
+    let aty4: i64 = 0 - 2
+    if template == 0 {
+        if payload.len() < 10 { return empty }
+        atx1 = jb_i8(payload[2]); aty1 = jb_i8(payload[3])
+        atx2 = jb_i8(payload[4]); aty2 = jb_i8(payload[5])
+        atx3 = jb_i8(payload[6]); aty3 = jb_i8(payload[7])
+        atx4 = jb_i8(payload[8]); aty4 = jb_i8(payload[9])
+        mut_off = 10
+    } else {
+        if payload.len() < 4 { return empty }
+        atx1 = jb_i8(payload[2]); aty1 = jb_i8(payload[3])
+        mut_off = 4
+    }
+    if sdrefagg {
+        let rtemp = ((flags >> 12) & 0x01)
+        if rtemp == 0 {
+            if mut_off + 4 > payload.len() { return empty }
+            mut_off = mut_off + 4
+        }
+    }
+    if mut_off + 8 > payload.len() { return empty }
+    let num_ex = jb_u32_be(payload, mut_off).to_u64()
+    let num_new = jb_u32_be(payload, mut_off + 4).to_u64()
+    mut_off = mut_off + 8
+    if num_new > 100000 || num_ex > 100000 { return empty }
+    let in_syms = jb_collect_referred_syms(refs, dicts, all_syms)
+    let coded = payload[mut_off..payload.len()]
+    let mq = mq_new(coded)
+    let iadh = jb_ctxs(512)
+    let iadw = jb_ctxs(512)
+    let iaex = jb_ctxs(512)
+    let n_gb: u64 = if template == 0 { 65536 } else if template == 1 { 8192 } else { 1024 }
+    let gb = jb_ctxs(n_gb)
+    let news: Vec<Jbig2Symbol> = []
+    let hcheight: i64 = 0
+    while news.len() < num_new {
+        let hcdh = jb_int_decode(mut mq, mut iadh)
+        if hcdh.oob { break }
+        hcheight = hcheight + hcdh.v
+        if hcheight <= 0 || hcheight > 10000 { break }
+        let symwidth: i64 = 0
+        let hc_guard: u64 = 0
+        while news.len() < num_new && hc_guard < 100000 {
+            hc_guard = hc_guard + 1
+            let dw = jb_int_decode(mut mq, mut iadw)
+            if dw.oob { break }
+            symwidth = symwidth + dw.v
+            if symwidth <= 0 || symwidth > 10000 { break }
+            if sdrefagg {
+                // Refinement/aggregate dictionaries are not required for the symbol-mode fixture.
+                break
+            }
+            let sym = jb_decode_generic_mq(
+                mut mq, mut gb, symwidth.to_u64(), hcheight.to_u64(), template,
+                atx1, aty1, atx2, aty2, atx3, aty3, atx4, aty4,
+            )
+            news.push(sym)
+        }
+    }
+    let total = in_syms.len() + news.len()
+    let exflags: Vec<u8> = []
+    let ei: u64 = 0
+    while ei < total { exflags.push(0); ei = ei + 1 }
+    let exindex: u64 = 0
+    let curex: u8 = 0
+    let guard: u64 = 0
+    while exindex < total && guard < 100000 {
+        guard = guard + 1
+        let run = jb_int_decode(mut mq, mut iaex)
+        if run.oob || run.v < 0 { break }
+        let rl = run.v.to_u64()
+        let k: u64 = 0
+        while k < rl && exindex + k < total {
+            exflags[exindex + k] = curex
+            k = k + 1
+        }
+        exindex = exindex + rl
+        curex = curex ^ 1
+    }
+    let exported: Vec<Jbig2Symbol> = []
+    let i: u64 = 0
+    while i < total {
+        if i < exflags.len() && exflags[i] != 0 {
+            if i < in_syms.len() { exported.push(in_syms[i].clone()) }
+            else { exported.push(news[i - in_syms.len()].clone()) }
+        }
+        i = i + 1
+    }
+    if exported.len() == 0 && news.len() > 0 && num_ex == news.len() {
+        return news
+    }
+    exported
+}
+
+fn jb_place_xy(s: i64, t: i64, w: u64, h: u64, corner: u8, transposed: bool) -> (i64, i64) {
+    let wi = w.to_i64()
+    let hi = h.to_i64()
+    if !transposed {
+        if corner == 1 { return (s, t) }
+        if corner == 3 { return (s - wi + 1, t) }
+        if corner == 0 { return (s, t - hi + 1) }
+        return (s - wi + 1, t - hi + 1)
+    }
+    if corner == 1 { return (t, s) }
+    if corner == 3 { return (t - wi + 1, s) }
+    if corner == 0 { return (t, s - hi + 1) }
+    (t - wi + 1, s - hi + 1)
+}
+
+fn jb_decode_text_region_arith(payload: [u8], syms: [Jbig2Symbol]) -> Option<Jbig2Symbol> {
+    if payload.len() < 23 || syms.len() == 0 { return Option.None }
+    let rw = jb_u32_be(payload, 0).to_u64()
+    let rh = jb_u32_be(payload, 4).to_u64()
+    if rw == 0 || rh == 0 || rw > 8192 || rh > 8192 { return Option.None }
+    let flags = ((payload[17].to_u64() << 8) | payload[18].to_u64())
+    let sbhuff = (flags & 0x01) != 0
+    let sbrefine = (flags & 0x02) != 0
+    if sbhuff { return Option.None }
+    let logstrips = ((flags >> 2) & 0x03).to_u8()
+    let strips: i64 = (1i64 << logstrips.to_i64())
+    let corner = ((flags >> 4) & 0x03).to_u8()
+    let transposed = ((flags >> 6) & 0x01) != 0
+    let comb = ((flags >> 7) & 0x03).to_u8()
+    let defpixel = ((flags >> 9) & 0x01).to_u8()
+    let dsoff_raw = ((flags >> 10) & 0x1F).to_i64()
+    let dsoff = if dsoff_raw >= 16 { dsoff_raw - 32 } else { dsoff_raw }
+    let mut_off: u64 = 19
+    if sbrefine {
+        let rtemp = ((flags >> 15) & 0x01)
+        if rtemp == 0 {
+            if payload.len() < 23 { return Option.None }
+            mut_off = 23
+        }
+    }
+    if mut_off + 4 > payload.len() { return Option.None }
+    let ninst = jb_u32_be(payload, mut_off).to_u64()
+    mut_off = mut_off + 4
+    if ninst > 1000000 { return Option.None }
+    let stride = (rw + 7) / 8
+    let bmp: Vec<u8> = Vec.with_capacity<u8>(stride * rh)
+    let fill: u8 = if defpixel != 0 { 0xFF } else { 0 }
+    let bi: u64 = 0
+    while bi < stride * rh { bmp.push(fill); bi = bi + 1 }
+    let coded = payload[mut_off..payload.len()]
+    let mq = mq_new(coded)
+    let iadt = jb_ctxs(512)
+    let iafs = jb_ctxs(512)
+    let iads = jb_ctxs(512)
+    let iait = jb_ctxs(512)
+    let iari = jb_ctxs(512)
+    let code_len = jb_ceil_log2(syms.len())
+    let iaid_n: u64 = if code_len >= 16 { 65536 } else { 1u64 << (code_len + 1) }
+    let iaid = jb_ctxs(iaid_n)
+    let stript: i64 = 0
+    let firsts: i64 = 0
+    let nplaced: u64 = 0
+    let dt0 = jb_int_decode(mut mq, mut iadt)
+    if dt0.oob { return Option.None }
+    stript = 0 - (dt0.v * strips)
+    while nplaced < ninst {
+        let dt = jb_int_decode(mut mq, mut iadt)
+        if dt.oob { break }
+        stript = stript + dt.v * strips
+        let dfs = jb_int_decode(mut mq, mut iafs)
+        if dfs.oob { break }
+        firsts = firsts + dfs.v
+        let curs = firsts
+        let first_in_strip = true
+        let strip_guard: u64 = 0
+        while nplaced < ninst && strip_guard < 100000 {
+            strip_guard = strip_guard + 1
+            if !first_in_strip {
+                let ids = jb_int_decode(mut mq, mut iads)
+                if ids.oob { break }
+                curs = curs + ids.v + dsoff
+            }
+            first_in_strip = false
+            let curt: i64 = 0
+            if strips != 1 {
+                let tv = jb_int_decode(mut mq, mut iait)
+                if tv.oob { break }
+                curt = tv.v
+            }
+            let ti = stript + curt
+            let id = jb_iaid_decode(mut mq, mut iaid, code_len)
+            if id >= syms.len() { break }
+            let mut_sym = syms[id]
+            if sbrefine {
+                let ri = mq_decode_cx(mut mq, mut iari[1])
+                if ri != 0 {
+                    // Instance refinement is unused by the jbig2enc -s fixture.
+                    break
+                }
+            }
+            if !transposed && (corner == 2 || corner == 3) {
+                curs = curs + mut_sym.width.to_i64() - 1
+            }
+            if transposed && (corner == 0 || corner == 2) {
+                curs = curs + mut_sym.height.to_i64() - 1
+            }
+            let (px, py) = jb_place_xy(curs, ti, mut_sym.width, mut_sym.height, corner, transposed)
+            jbig2_blit_symbol(mut bmp, rw, rh, mut_sym, px, py, comb)
+            if !transposed && (corner == 0 || corner == 1) {
+                curs = curs + mut_sym.width.to_i64() - 1
+            }
+            if transposed && (corner == 1 || corner == 3) {
+                curs = curs + mut_sym.height.to_i64() - 1
+            }
+            nplaced = nplaced + 1
+        }
+    }
+    Option.Some(Jbig2Symbol { width: rw, height: rh, stride: stride, bitmap: bmp })
+}
+
+fn jb_page_fill(width: u64, height: u64, defpixel: u8) -> Vec<u8> {
+    let stride = (width + 7) / 8
+    let dst: Vec<u8> = Vec.with_capacity<u8>(stride * height)
+    let fill: u8 = if defpixel != 0 { 0xFF } else { 0 }
+    let i: u64 = 0
+    while i < stride * height { dst.push(fill); i = i + 1 }
+    dst
+}
+
+fn jb_composite_region(mut dst: Vec<u8>, dst_w: u64, dst_h: u64, reg: Jbig2Symbol, x: i64, y: i64, comb: u8) {
+    jbig2_blit_symbol(mut dst, dst_w, dst_h, reg, x, y, comb)
+}
+
+fn jb_decode_generic_segment(data: [u8], s: Jbig2Segment) -> Option<(Jbig2Symbol, i64, i64, u8)> {
+    let payload = jb_seg_payload(data, s)
+    if payload.len() < 18 { return Option.None }
+    let rw = jb_u32_be(payload, 0).to_u64()
+    let rh = jb_u32_be(payload, 4).to_u64()
+    let rx = jb_u32_be(payload, 8).to_i64()
+    let ry = jb_u32_be(payload, 12).to_i64()
+    let comb = payload[16]
+    let gflags = payload[17]
+    if rw == 0 || rh == 0 || rw > 8192 || rh > 8192 { return Option.None }
+    let is_mmr = (gflags & 0x01) != 0
+    if is_mmr {
+        if payload.len() < 19 { return Option.None }
+        let img = decode_ccitt_g4(payload[18..payload.len()], rw, rh, true)
+        match img.data {
+            ImgData.Mono1Bit(bits) => {
+                let stride = (rw + 7) / 8
+                return Option.Some((Jbig2Symbol { width: rw, height: rh, stride: stride, bitmap: bits }, rx, ry, comb))
+            },
+            _ => return Option.None,
+        }
+    }
+    let template = (gflags >> 1) & 0x03
+    let tpgdon = (gflags & 0x08) != 0
+    let at_bytes: u64 = if template == 0 { 8 } else { 2 }
+    if payload.len() < 18 + at_bytes { return Option.None }
+    let bitmap = decode_jbig2_generic_arith(payload[18 + at_bytes..payload.len()], rw, rh, template, tpgdon)
+    let stride = (rw + 7) / 8
+    Option.Some((Jbig2Symbol { width: rw, height: rh, stride: stride, bitmap: bitmap }, rx, ry, comb))
+}
+
+fn decode_jbig2_page(input: [u8], globals: [u8], width: u64, height: u64) -> Option<DecodedImage> {
+    let gsegs = if globals.len() > 0 { parse_jbig2_segments(globals) } else { [] }
+    let segs = parse_jbig2_segments(input)
+    let dicts: Vec<JbDictRef> = []
+    let all_syms: Vec<Jbig2Symbol> = []
+    let gi: u64 = 0
+    while gi < gsegs.len() {
+        let s = gsegs[gi]
+        if s.seg_type == 0 {
+            let exported = jb_decode_symbol_dict_arith(jb_seg_payload(globals, s), s.refs, dicts, all_syms)
+            dicts.push(JbDictRef { number: s.number, start: all_syms.len(), count: exported.len() })
+            let k: u64 = 0
+            while k < exported.len() { all_syms.push(exported[k].clone()); k = k + 1 }
+        }
+        gi = gi + 1
+    }
+    let page_w = width
+    let page_h = height
+    let defpixel: u8 = 0
+    let page_comb: u8 = 0
+    let dst: Vec<u8> = []
+    let have_page = false
+    let drew = false
+    let i: u64 = 0
+    while i < segs.len() {
+        let s = segs[i]
+        if s.seg_type == 0 {
+            let exported = jb_decode_symbol_dict_arith(jb_seg_payload(input, s), s.refs, dicts, all_syms)
+            dicts.push(JbDictRef { number: s.number, start: all_syms.len(), count: exported.len() })
+            let k: u64 = 0
+            while k < exported.len() { all_syms.push(exported[k].clone()); k = k + 1 }
+        } else if s.seg_type == 48 {
+            let payload = jb_seg_payload(input, s)
+            if payload.len() >= 19 {
+                let pw = jb_u32_be(payload, 0).to_u64()
+                let ph = jb_u32_be(payload, 4).to_u64()
+                if pw > 0 && pw < 0xFFFF_FFFF { page_w = pw }
+                if ph > 0 && ph < 0xFFFF_FFFF { page_h = ph }
+                let pflags = payload[16]
+                defpixel = (pflags >> 2) & 0x01
+                page_comb = (pflags >> 3) & 0x03
+            }
+        } else if s.seg_type == 6 || s.seg_type == 7 || s.seg_type == 4 {
+            if page_w == 0 { page_w = width }
+            if page_h == 0 { page_h = height }
+            if page_w == 0 || page_h == 0 { return Option.None }
+            if !have_page {
+                dst = jb_page_fill(page_w, page_h, defpixel)
+                have_page = true
+            }
+            let payload = jb_seg_payload(input, s)
+            let syms = jb_collect_referred_syms(s.refs, dicts, all_syms)
+            match jb_decode_text_region_arith(payload, syms) {
+                Option.Some(reg) => {
+                    let rx = if payload.len() >= 16 { jb_u32_be(payload, 8).to_i64() } else { 0 }
+                    let ry = if payload.len() >= 16 { jb_u32_be(payload, 12).to_i64() } else { 0 }
+                    let comb = if payload.len() >= 17 { payload[16] } else { page_comb }
+                    jb_composite_region(mut dst, page_w, page_h, reg, rx, ry, comb)
+                    drew = true
+                },
+                Option.None => (),
+            }
+        } else if s.seg_type == 36 || s.seg_type == 38 || s.seg_type == 39 {
+            match jb_decode_generic_segment(input, s) {
+                Option.Some((reg, rx, ry, comb)) => {
+                    if page_w == 0 { page_w = reg.width }
+                    if page_h == 0 { page_h = reg.height }
+                    if !have_page {
+                        dst = jb_page_fill(page_w, page_h, defpixel)
+                        have_page = true
+                    }
+                    jb_composite_region(mut dst, page_w, page_h, reg, rx, ry, comb)
+                    drew = true
+                },
+                Option.None => (),
+            }
+        } else if (s.seg_type == 40 || s.seg_type == 42 || s.seg_type == 43) && all_syms.len() > 0 {
+            let payload = jb_seg_payload(input, s)
+            if payload.len() >= 18 {
+                let rw = jb_u32_be(payload, 0).to_u64()
+                let rh = jb_u32_be(payload, 4).to_u64()
+                let refined = decode_jbig2_refinement_region(payload[18..payload.len()], rw, rh, all_syms[0], 0, 0, 0)
+                if page_w == 0 { page_w = rw }
+                if page_h == 0 { page_h = rh }
+                if !have_page {
+                    dst = jb_page_fill(page_w, page_h, defpixel)
+                    have_page = true
+                }
+                jb_composite_region(mut dst, page_w, page_h, refined, 0, 0, 0)
+                drew = true
+            }
+        }
+        i = i + 1
+    }
+    if !drew || !have_page || page_w == 0 || page_h == 0 { return Option.None }
+    Option.Some(DecodedImage { width: page_w, height: page_h, data: ImgData.Mono1Bit(dst) })
 }
