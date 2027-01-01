@@ -5,6 +5,7 @@ All notable changes to `pageblood` are documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- **Text line matrix for `Td`/`TD`/`T*`/`'`/`"` (`text.blood`, `lib.blood`):** `extract_page_text_spans` now moves from the text line matrix, so a new line starts at the line origin instead of the end of the previous string. `extract_page_text` tracks the same line `y` and emits text from `'` and `"`.
 - **Type0 / Identity-H span widths (`text.blood`, `lib.blood`):** `extract_page_text_spans` now measures Identity-H and Identity-V strings two bytes per CID. Advances come from the descendant `/W` array, then `/DW`, then the PDF default 1000, instead of treating each byte as a simple-font code.
 - **JBIG2 symbol dictionaries and text regions (`jbig2_jpx.blood`, `lib.blood`):** Decode `/JBIG2Globals` symbol dictionaries and composite immediate text-region segments (types 4/6/7) onto the page. Symbol dictionaries now decode height classes, integer arithmetic values, and export flags instead of treating the page size as a single glyph. A `jbig2 -p -s` page that previously rendered blank now produces the expected ink.
 - **Embedded OpenType CFF `/FontFile3` (`cff.blood`, `raster.blood`, `lib.blood`):** Unwrap SFNT/`OTTO` `/Subtype /OpenType` streams and load the `CFF ` table so embedded CFF outlines are drawn instead of the stroke fallback.

@@ -1483,3 +1483,50 @@ test "type0 identity-h span widths use descendant /W and /DW" {
     let expect_def = 1000.0 / 1000.0 * 7.5
     assert std.f64.abs(spans_def[0].width - expect_def) < 0.001
 }
+
+fn identity_h_line_pdf(content: str) -> str {
+    let cmap = "/CIDInit /ProcSet findresource begin\n12 dict begin\nbegincmap\n1 begincodespacerange\n<0000> <FFFF>\nendcodespacerange\n2 beginbfrange\n<0041> <005A> <0041>\n<0061> <007A> <0061>\nendbfrange\nendcmap\nend\nend\n"
+    "%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 300 200]/Resources<</Font<</F1 4 0 R>>>>/Contents 6 0 R>>endobj\n4 0 obj<</Type/Font/Subtype/Type0/BaseFont/TestCID/Encoding/Identity-H/DescendantFonts[5 0 R]/ToUnicode 7 0 R>>endobj\n5 0 obj<</Type/Font/Subtype/CIDFontType2/BaseFont/TestCID/CIDSystemInfo<</Registry(Adobe)/Ordering(Identity)/Supplement 0>>/DW 1000/W[65 90 600 97 122 500]>>endobj\n6 0 obj<</Length ${content.len()}>>stream\n${content}endstream endobj\n7 0 obj<</Length ${cmap.len()}>>stream\n${cmap}endstream endobj\ntrailer<</Size 8/Root 1 0 R>>\nstartxref\n0\n%%EOF\n"
+}
+
+test "td line matrix keeps next identity-h line at start x" {
+    let hello = "<00480065006C006C006F>"
+    let world = "<0057006F0072006C0064>"
+
+    let td_content = "BT /F1 12 Tf 1 0 0 1 48 160 Tm ${hello} Tj 0 -16 Td ${world} Tj ET\n"
+    let td_doc = load_pdf(std.bytes.of_str(identity_h_line_pdf(td_content)))?
+    let td_spans = extract_page_text_spans(td_doc, 0)?
+    assert td_spans.len() == 2
+    assert td_spans[0].text == "Hello"
+    assert td_spans[1].text == "World"
+    assert std.f64.abs(td_spans[0].x - 48.0) < 0.01
+    assert std.f64.abs(td_spans[1].x - 48.0) < 0.01
+    assert td_spans[0].width > 20.0
+
+    let td_cap_content = "BT /F1 12 Tf 1 0 0 1 48 160 Tm ${hello} Tj 0 -16 TD ${world} Tj ET\n"
+    let td_cap_doc = load_pdf(std.bytes.of_str(identity_h_line_pdf(td_cap_content)))?
+    let td_cap_spans = extract_page_text_spans(td_cap_doc, 0)?
+    assert td_cap_spans.len() == 2
+    assert std.f64.abs(td_cap_spans[1].x - 48.0) < 0.01
+
+    let tstar_content = "BT /F1 12 Tf 16 TL 1 0 0 1 48 160 Tm ${hello} Tj T* ${world} Tj ET\n"
+    let tstar_doc = load_pdf(std.bytes.of_str(identity_h_line_pdf(tstar_content)))?
+    let tstar_spans = extract_page_text_spans(tstar_doc, 0)?
+    assert tstar_spans.len() == 2
+    assert tstar_spans[1].text == "World"
+    assert std.f64.abs(tstar_spans[1].x - 48.0) < 0.01
+
+    let quote_content = "BT /F1 12 Tf 16 TL 1 0 0 1 48 160 Tm ${hello} Tj ${world} ' ET\n"
+    let quote_doc = load_pdf(std.bytes.of_str(identity_h_line_pdf(quote_content)))?
+    let quote_spans = extract_page_text_spans(quote_doc, 0)?
+    assert quote_spans.len() == 2
+    assert quote_spans[1].text == "World"
+    assert std.f64.abs(quote_spans[1].x - 48.0) < 0.01
+
+    let dquote_content = "BT /F1 12 Tf 16 TL 1 0 0 1 48 160 Tm ${hello} Tj 0 0 ${world} \" ET\n"
+    let dquote_doc = load_pdf(std.bytes.of_str(identity_h_line_pdf(dquote_content)))?
+    let dquote_spans = extract_page_text_spans(dquote_doc, 0)?
+    assert dquote_spans.len() == 2
+    assert dquote_spans[1].text == "World"
+    assert std.f64.abs(dquote_spans[1].x - 48.0) < 0.01
+}
