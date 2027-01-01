@@ -36,7 +36,7 @@ jobs:
         run: |
           blood pkg fetch
           blood check
-          blood build pageblood.main -o ./pageblood --release
+          blood build pageblood_cli.main -o ./pageblood --release
 
       - name: Download and test pdf.js corpus
         run: |

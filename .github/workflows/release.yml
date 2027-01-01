@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          blood build pageblood.main -o dist/pageblood-windows-x86_64.exe --release
+          blood build pageblood_cli.main -o dist/pageblood-windows-x86_64.exe --release
           Compress-Archive -Path dist/pageblood-windows-x86_64.exe, README.md, CHANGELOG.md -DestinationPath dist/pageblood-windows-x86_64.zip -Force
           $exeHash = (Get-FileHash -Path dist/pageblood-windows-x86_64.exe -Algorithm SHA256).Hash.ToLower()
           $zipHash = (Get-FileHash -Path dist/pageblood-windows-x86_64.zip -Algorithm SHA256).Hash.ToLower()

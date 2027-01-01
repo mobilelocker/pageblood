@@ -1,0 +1,8 @@
+Package {
+    name: "pageblood_cli"
+    version: "0.23.0"
+    entry: "pageblood_cli.main"
+    deps: [
+        Dep { name: "pageblood", source: .Path { path: ".." }, caps: [] }
+    ]
+}

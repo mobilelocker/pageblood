@@ -38,7 +38,7 @@ jobs:
       - name: Build pageblood CLI
         run: |
           blood pkg fetch
-          blood build pageblood.main -o pageblood_bench --release
+          blood build pageblood_cli.main -o pageblood_bench --release
       - name: Run fuzz smoke test (100 mutated cases)
         run: python scripts/fuzz_smoke.py ./pageblood_bench "" 100
       - name: Run MuPDF pixel diff on repo sample PDFs
